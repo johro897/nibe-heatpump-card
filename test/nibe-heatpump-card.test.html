@@ -30,11 +30,32 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const y = days[days.length - 2];
   check('yesterday has 24 h of energy and cost', y.in > 30 && y.in < 45 && y.cost > 20 && y.out / y.in > 2.5);
   check('degree minute trend', /Hämtar in, \+(9\d|10\d)/.test(text()));
-  check('charts drawn', root.querySelectorAll('path.dm, path.actual, path.calc, path.cop').length === 4);
+  check('charts drawn', root.querySelectorAll('path.dm, path.actual, path.calc, path.cop').length === 4 && root.querySelectorAll('.chart .plot svg').length === 2);
   check('hot water shaded', root.querySelectorAll('rect.shade').length > 0);
   check('filter OK below limit', text().includes('OK, −4,5 %'));
   check('no undefined or NaN', !/undefined|NaN|\[object/.test(root.innerHTML));
   check('touch targets', [...root.querySelectorAll('.ctl, select')].every((e) => e.getBoundingClientRect().height >= 44));
+
+  check('calculated supply in parentheses', root.querySelector('.flow').textContent.includes('(35,1°)'));
+  let info;
+  card.addEventListener('hass-more-info', (e) => { info = e.detail.entityId; });
+  root.querySelector('.hot[data-key="hw_top"] rect').dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true }));
+  check('schematic value opens more info', info === `sensor.${P}_hot_water_top_bt7`);
+  for (const id of ['dm', 'supply', 'energy']) {
+    const plot = root.querySelector(`[data-chart="${id}"]`);
+    const box = plot.getBoundingClientRect();
+    plot.querySelector('svg').dispatchEvent(new PointerEvent('pointermove', { bubbles: true, composed: true, clientX: box.left + box.width / 2 }));
+    const tip = plot.querySelector('.tip');
+    check(`hover shows values: ${id}`, !tip.hidden && /\d/.test(tip.textContent) && !/undefined|NaN/.test(tip.textContent));
+  }
+  const columns = () => getComputedStyle(root.querySelector('.grid')).gridTemplateColumns.split(' ').length;
+  for (const [width, layout, expected] of [[1600, 'auto', 3], [900, 'auto', 2], [400, 'auto', 1], [1000, 'wide', 3], [1600, 'standard', 2], [900, 'column', 1]]) {
+    card.style.width = `${width}px`;
+    card._config.layout = layout;
+    card._render();
+    check(`${layout} at ${width}px has ${expected} columns`, columns() === expected);
+  }
+  card.style.width = '';
 
   click('[data-value="1"][data-action="offset"]');
   click('[data-value="1"][data-action="offset"]');

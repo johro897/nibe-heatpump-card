@@ -14,6 +14,8 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 - Graphs (24 h): degree minutes with trend, supply line actual vs. calculated with hot water periods shaded
 - Energy (7 days): electricity, additive heater share, COP and cost
 - Health: filter watch based on air flow, compressor starts, alarm code (183 shown as defrost), operating time, firmware
+- Values in the graphs on hover or touch, and tap any value for more info
+- Full-page layout for a panel view, selectable in the editor
 - English and Swedish, visual editor, follows your theme
 
 ## Installation
@@ -36,6 +38,7 @@ cards:
 
 | Option | Default | Description |
 |---|---|---|
+| `layout` | `auto` | `auto` follows the width (one, two or three columns), `wide` is the full-page layout, `standard` two columns, `column` one column. |
 | `prefix` | detected | Entity prefix, for example `f730_cu_3x400v`. Detected from the `*_degree_minutes` sensor. |
 | `price_entity` | – | Electricity price per kWh. Without it no cost is shown. Units starting with `öre` are converted. |
 | `price_addon` | `0` | Grid fee and tax added per kWh, in the main currency unit. |
@@ -56,6 +59,11 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.1.1
+- Full-page layout and a layout option.
+- Calculated supply temperature in the schematic, clickable values.
+- Values on hover in the graphs.
 
 ### 0.1.0
 - First version.

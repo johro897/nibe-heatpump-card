@@ -54,7 +54,8 @@ cards:
 - A 7 day graph needs at least 7 days of recorder history.
 - COP vs. outdoor temperature also needs long-term statistics on the outdoor sensor.
 - Curves are averaged for readability; the hover shows the recorded value.
-- It is not verified whether the "produced" sensors include the heat from the additive heater; COP assumes they do.
+- COP is for the whole system: produced heat (which includes the additive heater) divided by all electricity.
+- "Nibe: 1 year" comes from the pump's own yearly counters. Which period they cover is unknown, so do not compare them directly with the daily figures.
 - myUplink is a cloud service, so changes can take a few minutes to show.
 - Operating mode and maximum additive power are shown but cannot be changed from the card.
 
@@ -64,6 +65,9 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.1.5
+- The yearly COP is labelled as the pump's own figure.
 
 ### 0.1.4
 - The additive heater is added to electricity, cost and COP.

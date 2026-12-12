@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.1.4';
+const CARD_VERSION = '0.1.5';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
@@ -64,7 +64,7 @@ const TRANSLATIONS = {
     op_line: 'Mode {mode}, max additive {max}', failed: 'Could not change the setting',
     dm: 'Degree minutes', catching_up: 'Catching up, {d} in 3 h', falling_behind: 'Falling behind, {d} in 3 h', steady: 'Steady',
     supply: 'Supply line', actual: 'actual', calculated: 'calculated', shaded: 'shaded = hot water',
-    energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'year {v}',
+    energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'Nibe: 1 year {v}',
     add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
     health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}', now: 'now {v}',
     starts: 'Compressor starts', defrosts: 'Defrosts today', today: '{n} today', per_start: 'average {h} h per start',
@@ -85,7 +85,7 @@ const TRANSLATIONS = {
     op_line: 'Driftläge {mode}, max tillsats {max}', failed: 'Det gick inte att ändra inställningen',
     dm: 'Gradminuter', catching_up: 'Hämtar in, {d} på 3 h', falling_behind: 'Halkar efter, {d} på 3 h', steady: 'Stabilt',
     supply: 'Framledning', actual: 'faktisk', calculated: 'beräknad', shaded: 'skuggat = varmvatten',
-    energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'året {v}',
+    energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'Nibe: 1 år {v}',
     add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
     health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}', now: 'nu {v}',
     starts: 'Kompressorstarter', defrosts: 'Avfrostningar i dag', today: '{n} i dag', per_start: 'snitt {h} h per start',

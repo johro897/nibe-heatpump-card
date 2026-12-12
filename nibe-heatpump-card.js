@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.1.6';
+const CARD_VERSION = '0.2.0';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;

@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.1.3';
+const CARD_VERSION = '0.1.4';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
@@ -67,7 +67,7 @@ const TRANSLATIONS = {
     energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'year {v}',
     add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
     health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}', now: 'now {v}',
-    starts: 'Compressor starts', today: '{n} today', per_start: 'average {h} h per start',
+    starts: 'Compressor starts', defrosts: 'Defrosts today', today: '{n} today', per_start: 'average {h} h per start',
     alarm_code: 'Alarm code', oper_time: 'Operating time', firmware: 'Firmware', current: 'Up to date', update: 'Update available',
     no_data: 'No data', not_found: 'No Nibe entities found. Set the entity prefix in the card editor.',
     ed_prefix: 'Entity prefix (empty = detect)', ed_price: 'Electricity price sensor', ed_addon: 'Grid fee and tax per kWh',
@@ -88,7 +88,7 @@ const TRANSLATIONS = {
     energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'året {v}',
     add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
     health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}', now: 'nu {v}',
-    starts: 'Kompressorstarter', today: '{n} i dag', per_start: 'snitt {h} h per start',
+    starts: 'Kompressorstarter', defrosts: 'Avfrostningar i dag', today: '{n} i dag', per_start: 'snitt {h} h per start',
     alarm_code: 'Larmkod', oper_time: 'Drifttid', firmware: 'Programvara', current: 'Aktuell', update: 'Uppdatering finns',
     no_data: 'Data saknas', not_found: 'Hittar inga Nibe-entiteter. Ange entitetsprefix i kortets editor.',
     ed_prefix: 'Entitetsprefix (tomt = sök upp)', ed_price: 'Sensor för elpris', ed_addon: 'Nätavgift och skatt per kWh',
@@ -100,7 +100,7 @@ const TRANSLATIONS = {
 /* Values the integration reports in English, shown translated. */
 const OPTION_LABELS = {
   sv: {
-    economy: 'Spar', normal: 'Normal', luxury: 'Lyx', lux: 'Lyx', off: 'Av', 'one time increase': 'En gång',
+    economy: 'Spar', normal: 'Normal', luxury: 'Lyx', lux: 'Lyx', off: 'Av', 'one-time increase': 'En gång', '3 hr': '3 h', '6 hr': '6 h', '12 hr': '12 h',
     auto: 'auto', manual: 'manuellt', 'add. heat only': 'endast tillsats',
   },
 };
@@ -303,7 +303,8 @@ class NibeHeatpumpCard extends HTMLElement {
   }
 
   _option(value) {
-    const label = OPTION_LABELS[langOf(this._hass)]?.[String(value).toLowerCase()];
+    // The integration puts invisible soft hyphens (U+00AD) in some options.
+    const label = OPTION_LABELS[langOf(this._hass)]?.[String(value).replace(/\u00ad/g, '').toLowerCase()];
     return label || value;
   }
 
@@ -332,7 +333,7 @@ class NibeHeatpumpCard extends HTMLElement {
     this._fetchedAt = Date.now();
     const ids = this._ids;
     const now = Date.now();
-    const short = [ids.degree_minutes, ids.supply, ids.supply_calc, ids.priority || ids.status, ids.starts,
+    const short = [ids.degree_minutes, ids.supply, ids.supply_calc, ids.priority, ids.status, ids.starts,
       ids.outdoor, ids.hw_top, ids.hw_charge].filter(Boolean);
     const long = [...ids.el_in, ...ids.el_out, ...ids.el_add, ids.price, ids.filter].filter(Boolean);
     const period = this._period;
@@ -354,7 +355,7 @@ class NibeHeatpumpCard extends HTMLElement {
   /* Long-term statistics reach further back than the recorder history. */
   async _fetchStatistics() {
     const ids = this._ids;
-    const wanted = [...ids.el_in, ...ids.el_out, ids.outdoor].filter(Boolean);
+    const wanted = [...Object.values(this._copSensors()).flat(), ids.outdoor].filter(Boolean);
     if (!ids.el_in.length || !ids.el_out.length || !ids.outdoor) return;
     try {
       this._statistics = await this._hass.callWS({
@@ -363,7 +364,7 @@ class NibeHeatpumpCard extends HTMLElement {
         end_time: new Date(startOfDay(Date.now())).toISOString(),
         statistic_ids: wanted,
         period: 'day',
-        types: ['mean'],
+        types: ['mean', 'change'],
       }) || {};
       this._render();
     } catch (err) {
@@ -371,26 +372,35 @@ class NibeHeatpumpCard extends HTMLElement {
     }
   }
 
+  /*
+   * "_past_hour" sensors give useless long-term statistics, so whole days are
+   * taken from the matching "_current_hour" sensors.
+   */
+  _copSensors() {
+    const current = (list) => list.map((id) => id.replace(/_past_hour$/, '_current_hour')).filter((id) => this._hass.states[id]);
+    return { used: current(this._ids.el_in), add: current(this._ids.el_add), out: current(this._ids.el_out) };
+  }
+
   /* One {start, temp, cop} per full day. */
   _copPoints() {
-    const ids = this._ids;
+    const sensors = this._copSensors();
+    const groups = [['in', [...sensors.used, ...sensors.add]], ['out', sensors.out], ['temp', [this._ids.outdoor]]];
     const byDay = {};
-    for (const [group, list] of [['in', ids.el_in], ['out', ids.el_out], ['temp', [ids.outdoor]]]) {
+    for (const [group, list] of groups) {
       for (const id of list) {
         const unit = this._hass.states[id]?.attributes?.unit_of_measurement;
-        const scale = group === 'temp' ? 1 : unit === 'Wh' ? 0.001 : unit === 'MWh' ? 1000 : 1;
+        const scale = unit === 'Wh' ? 0.001 : unit === 'MWh' ? 1000 : 1;
         for (const row of this._statistics[id] || []) {
-          const mean = num(row.mean);
-          if (mean === null) continue;
+          const value = num(group === 'temp' ? row.mean : row.change);
+          if (value === null) continue;
           const day = (byDay[startOfDay(new Date(row.start).getTime())] ??= { in: 0, out: 0, temp: null, n: 0 });
-          if (group === 'temp') day.temp = mean;
-          // A "_past_hour" sensor's daily mean times 24 is the day's total.
-          else { day[group] += mean * 24 * scale; day.n++; }
+          if (group === 'temp') day.temp = value;
+          else { day[group] += value * scale; day.n++; }
         }
       }
     }
     // Sensors for unused functions (pool, cooling) may have no statistics at all.
-    const expected = [...ids.el_in, ...ids.el_out].filter((id) => this._statistics[id]?.length).length;
+    const expected = [...sensors.used, ...sensors.add, ...sensors.out].filter((id) => this._statistics[id]?.length).length;
     return Object.entries(byDay)
       .filter(([, d]) => d.temp !== null && d.n === expected && d.in > 1)
       .map(([start, d]) => ({ start: Number(start), temp: d.temp, cop: d.out / d.in }));
@@ -421,11 +431,13 @@ class NibeHeatpumpCard extends HTMLElement {
         const used = sum(ids.el_in, t);
         const out = sum(ids.el_out, t);
         const add = sum(ids.el_add, t);
-        if (used !== null) day.in = (day.in ?? 0) + used;
+        // The "used" sensors exclude the additive heater.
+        const total = used === null && add === null ? null : (used ?? 0) + (add ?? 0);
+        if (total !== null) day.in = (day.in ?? 0) + total;
         if (out !== null) day.out = (day.out ?? 0) + out;
         if (add !== null) day.add = (day.add ?? 0) + add;
         const price = valueAt(this._history[ids.price], t + HOUR / 2);
-        if (price !== null && used !== null) day.cost = (day.cost ?? 0) + used * (price * priceScale + addon);
+        if (price !== null && total !== null) day.cost = (day.cost ?? 0) + total * (price * priceScale + addon);
         if (price !== null && add !== null) day.addCost = (day.addCost ?? 0) + add * (price * priceScale + addon);
       }
       days.push(day);
@@ -560,16 +572,19 @@ class NibeHeatpumpCard extends HTMLElement {
   }
 
   _renderStatus(days) {
-    const status = this._state('priority')?.state || this._state('status')?.state || '';
+    const raw = this._state('status')?.state || '';
+    // While defrosting the priority reads "Off", so the status wins.
+    const defrosting = raw.toLowerCase() === 'defrosting';
+    const status = (defrosting ? raw : this._state('priority')?.state || raw);
     const low = status.toLowerCase();
-    const activity = low.includes('water') ? 'hotwater' : low.includes('heat') ? 'heating'
+    const activity = defrosting ? 'defrost' : low.includes('water') ? 'hotwater' : low.includes('heat') ? 'heating'
       : low.includes('cool') ? 'cooling' : low === 'off' ? 'idle' : null;
     const hz = this._num('compressor_hz');
     const connected = this._state('connected')?.state;
     const alarm = this._state('alarm')?.state === 'on';
     const code = this._num('alarm_code');
     const badge = alarm ? `<span class="bad">${esc(this._t('alarm'))}${code ? ` ${code}` : ''}</span>`
-      : code === 183 ? `<span>${esc(this._t('defrost'))}</span>`
+      : code === 183 && !defrosting ? `<span>${esc(this._t('defrost'))}</span>`
         : this._state('alarm') ? `<span class="good">${esc(this._t('no_alarm'))}</span>` : '';
     const minutes = this._num('hw_time');
     const today = days[days.length - 1];
@@ -891,6 +906,18 @@ class NibeHeatpumpCard extends HTMLElement {
       const hours = this._num('oper_time');
       rows.push(this._row(this._t('starts'), `<span class="stack"><span>${esc(atMidnight === null ? this._fmt(starts) : this._t('today', { n: this._fmt(starts - atMidnight) }))}</span>
         <span class="muted">${hours !== null && starts ? esc(this._t('per_start', { h: this._fmt(hours / starts, 1) })) : ''}</span></span>`, 'starts'));
+    }
+    const log = this._history[this._ids.status];
+    if (log?.length) {
+      const midnight = startOfDay(Date.now());
+      let count = 0;
+      let last = '';
+      for (const [t, v] of log) {
+        if (v === 'unavailable' || v === 'unknown') continue;
+        if (v === 'Defrosting' && last !== v && t >= midnight) count++;
+        last = v;
+      }
+      rows.push(this._row(this._t('defrosts'), esc(this._fmt(count)), 'status'));
     }
     const code = this._num('alarm_code');
     if (code !== null) rows.push(this._row(this._t('alarm_code'), esc(code === 183 ? `183 (${this._t('defrost')})` : String(code)), 'alarm_code'));

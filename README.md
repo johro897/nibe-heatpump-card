@@ -49,11 +49,12 @@ cards:
 
 ## Notes
 
-- Energy, COP and cost come from the pump's `*_past_hour` sensors and the recorder history. Days older than your recorder retention are empty, and only completed hours are counted.
+- Electricity is the "used" sensors **plus** the additive heater sensors.
+- The 7 day energy, COP and cost come from the pump's `*_past_hour` sensors and the recorder history. COP vs. outdoor temperature uses long-term statistics of the `*_current_hour` sensors. Days older than your recorder retention are empty, and only completed hours are counted.
 - A 7 day graph needs at least 7 days of recorder history.
-- COP vs. outdoor temperature needs long-term statistics on the hourly energy sensors and the outdoor sensor.
+- COP vs. outdoor temperature also needs long-term statistics on the outdoor sensor.
 - Curves are averaged for readability; the hover shows the recorded value.
-- The additive heater's energy is assumed to be included in the "used" sensors.
+- It is not verified whether the "produced" sensors include the heat from the additive heater; COP assumes they do.
 - myUplink is a cloud service, so changes can take a few minutes to show.
 - Operating mode and maximum additive power are shown but cannot be changed from the card.
 
@@ -63,6 +64,12 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.1.4
+- The additive heater is added to electricity, cost and COP.
+- COP vs. outdoor temperature uses the current hour sensors.
+- Defrosting is shown, with a count of defrosts today.
+- Extra hot water options are translated.
 
 ### 0.1.3
 - COP vs. outdoor temperature works when some hourly sensors have no statistics.

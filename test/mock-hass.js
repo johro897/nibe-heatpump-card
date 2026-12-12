@@ -27,6 +27,7 @@ function mockHass({ language = 'sv' } = {}) {
   add(`select.${P}_op_mode`, 'Auto'); add(`select.${P}_set_max_electrical_add`, '4.0 kW');
   for (const kind of ['used_heating', 'produced_heating', 'used_by_additional_heater_for_heating']) {
     t(`el_energy_${kind}_past_hour`, 1, { unit_of_measurement: 'kWh' });
+    t(`el_energy_${kind}_current_hour`, 0.2, { unit_of_measurement: 'kWh' });
   }
   add('sensor.test_price', 1.1, { unit_of_measurement: 'SEK/kWh' });
 
@@ -48,6 +49,7 @@ function mockHass({ language = 'sv' } = {}) {
       else if (id.endsWith('outd_temp_bt1')) v = -3 + 3 * Math.sin(time / H / 4);
       else if (id.endsWith('top_bt7')) v = age > 17 && age < 19 ? 46 + (19 - age) * 3 : 48 + Math.sin(time / H / 3);
       else if (id.endsWith('charging_bt6')) v = age > 17 && age < 19 ? 40 + (19 - age) * 6 : 46 + Math.sin(time / H / 3) * 2;
+      else if (id === `sensor.${P}_status`) v = hour % 2 && new Date(time).getMinutes() === 0 ? 'Defrosting' : 'Heating';
       else if (id.endsWith('priority')) v = age > 17 && age < 19 ? 'Hot water' : 'Heating';
       else if (id.endsWith('compressor_starter')) v = 9475 - Math.floor(age / 4);
       else v = -4.5;
@@ -65,8 +67,10 @@ function mockHass({ language = 'sv' } = {}) {
       if (msg.type === 'recorder/statistics_during_period') {
         return Object.fromEntries(msg.statistic_ids.map((id) => [id, Array.from({ length: 40 }, (_, i) => {
           const temp = -10 + ((i * 7) % 20);
-          const mean = id.endsWith('outd_temp_bt1') ? temp : id.includes('produced') ? 1.5 * (3.4 + temp * 0.06) : 1.5;
-          return { start: Date.parse(msg.end_time) - (i + 1) * 24 * H + H, mean };
+          const start = Date.parse(msg.end_time) - (i + 1) * 24 * H + H;
+          if (id.endsWith('outd_temp_bt1')) return { start, mean: temp };
+          const change = id.includes('additional') ? 4 : id.includes('produced') ? 40 * (3.4 + temp * 0.06) : 36;
+          return { start, change };
         })]));
       }
       return Object.fromEntries(msg.entity_ids.map((id) =>

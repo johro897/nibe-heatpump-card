@@ -11,7 +11,8 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 - Status: current activity, compressor frequency, alarms, connection, outdoor and hot water temperature, power, cost today, fan
 - Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
 - Controls: heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control
-- Graphs (24 h): degree minutes with trend, supply line actual vs. calculated with hot water periods shaded
+- Smoothed graphs for 6 h, 24 h or 7 days: degree minutes with trend and outdoor temperature, supply line actual vs. calculated, hot water tank (BT7/BT6)
+- COP against outdoor temperature, one dot per day, from long-term statistics (up to 180 days)
 - Energy (7 days): electricity, additive heater share, COP and cost
 - Health: filter watch based on air flow, compressor starts, alarm code (183 shown as defrost), operating time, firmware
 - Values in the graphs on hover or touch, and tap any value for more info
@@ -49,6 +50,9 @@ cards:
 ## Notes
 
 - Energy, COP and cost come from the pump's `*_past_hour` sensors and the recorder history. Days older than your recorder retention are empty, and only completed hours are counted.
+- A 7 day graph needs at least 7 days of recorder history.
+- COP vs. outdoor temperature needs long-term statistics on the hourly energy sensors and the outdoor sensor.
+- Curves are averaged for readability; the hover shows the recorded value.
 - The additive heater's energy is assumed to be included in the "used" sensors.
 - myUplink is a cloud service, so changes can take a few minutes to show.
 - Operating mode and maximum additive power are shown but cannot be changed from the card.
@@ -59,6 +63,10 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.1.2
+- Period selection, outdoor temperature and hot water graph.
+- COP vs. outdoor temperature, value axes on the energy chart, smoothed curves.
 
 ### 0.1.1
 - Full-page layout and a layout option.

@@ -3,10 +3,13 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.1.1';
+const CARD_VERSION = '0.1.2';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
+/* hours shown: number of points the curve is averaged into */
+const PERIODS = { 6: 72, 24: 96, 168: 168 };
+const COP_DAYS = 180;
 
 /* key: [domain, ...object id suffixes after the pump prefix] */
 const ENTITIES = {
@@ -62,7 +65,7 @@ const TRANSLATIONS = {
     dm: 'Degree minutes', catching_up: 'Catching up, {d} in 3 h', falling_behind: 'Falling behind, {d} in 3 h', steady: 'Steady',
     supply: 'Supply line', actual: 'actual', calculated: 'calculated', shaded: 'shaded = hot water',
     energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'year {v}',
-    add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'Blue electricity, orange additive, green COP',
+    add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
     health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}',
     starts: 'Compressor starts', today: '{n} today', per_start: 'average {h} h per start',
     alarm_code: 'Alarm code', oper_time: 'Operating time', firmware: 'Firmware', current: 'Up to date', update: 'Update available',
@@ -83,7 +86,7 @@ const TRANSLATIONS = {
     dm: 'Gradminuter', catching_up: 'Hämtar in, {d} på 3 h', falling_behind: 'Halkar efter, {d} på 3 h', steady: 'Stabilt',
     supply: 'Framledning', actual: 'faktisk', calculated: 'beräknad', shaded: 'skuggat = varmvatten',
     energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'året {v}',
-    add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'Blå el, orange tillsats, grön värmefaktor',
+    add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
     health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}',
     starts: 'Kompressorstarter', today: '{n} i dag', per_start: 'snitt {h} h per start',
     alarm_code: 'Larmkod', oper_time: 'Drifttid', firmware: 'Programvara', current: 'Aktuell', update: 'Uppdatering finns',
@@ -137,6 +140,44 @@ function hourTotal(series, hourStart, now) {
   return valueAt(series, Math.min(hourStart + HOUR * 1.75, now));
 }
 
+/* Time-weighted average of a step series in `count` buckets. */
+function resample(series, t0, span, count) {
+  const points = [];
+  const width = span / count;
+  for (let i = 0; i < count; i++) {
+    let total = 0;
+    let n = 0;
+    for (let k = 0; k < 4; k++) {
+      const v = valueAt(series, t0 + width * (i + (k + 0.5) / 4));
+      if (v !== null) { total += v; n++; }
+    }
+    if (n) points.push([t0 + width * (i + 0.5), total / n]);
+  }
+  return points;
+}
+
+/* Monotone cubic curve: smooth, without overshooting the measured values. */
+function smoothPath(pts) {
+  const f = (v) => v.toFixed(1);
+  if (!pts.length) return '';
+  const slope = pts.slice(1).map((p, i) => (p[1] - pts[i][1]) / (p[0] - pts[i][0] || 1));
+  const tangent = pts.map((_, i) => {
+    const a = slope[i - 1];
+    const b = slope[i];
+    if (a === undefined) return b ?? 0;
+    if (b === undefined) return a;
+    return a * b <= 0 ? 0 : (2 * a * b) / (a + b);
+  });
+  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0] = pts[i - 1];
+    const [x1, y1] = pts[i];
+    const h = (x1 - x0) / 3;
+    d += `C${f(x0 + h)} ${f(y0 + tangent[i - 1] * h)} ${f(x1 - h)} ${f(y1 - tangent[i] * h)} ${f(x1)} ${f(y1)}`;
+  }
+  return d;
+}
+
 class NibeHeatpumpCard extends HTMLElement {
   static getConfigElement() {
     return document.createElement('nibe-heatpump-card-editor');
@@ -150,6 +191,8 @@ class NibeHeatpumpCard extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     this._history = {};
+    this._statistics = {};
+    this._period = 24;
     this._fetchedAt = 0;
     this.shadowRoot.addEventListener('click', (ev) => this._onClick(ev));
     for (const type of ['pointermove', 'pointerdown']) this.shadowRoot.addEventListener(type, (ev) => this._onHover(ev));
@@ -289,18 +332,67 @@ class NibeHeatpumpCard extends HTMLElement {
     this._fetchedAt = Date.now();
     const ids = this._ids;
     const now = Date.now();
-    const short = [ids.degree_minutes, ids.supply, ids.supply_calc, ids.priority || ids.status, ids.starts].filter(Boolean);
+    const short = [ids.degree_minutes, ids.supply, ids.supply_calc, ids.priority || ids.status, ids.starts,
+      ids.outdoor, ids.hw_top, ids.hw_charge].filter(Boolean);
     const long = [...ids.el_in, ...ids.el_out, ...ids.el_add, ids.price, ids.filter].filter(Boolean);
+    const period = this._period;
+    this._fetchStatistics();
     try {
       const [day, week] = await Promise.all([
-        this._history_query(short, Math.min(now - 24 * HOUR, startOfDay(now))),
+        this._history_query(short, Math.min(now - period * HOUR, startOfDay(now))),
         this._history_query(long, startOfDay(now, 7)),
       ]);
+      // A slower answer for a period that is no longer selected is dropped.
+      if (period !== this._period) return;
       this._history = { ...day, ...week };
       this._render();
     } catch (err) {
       console.warn('nibe-heatpump-card: history request failed', err);
     }
+  }
+
+  /* Long-term statistics reach further back than the recorder history. */
+  async _fetchStatistics() {
+    const ids = this._ids;
+    const wanted = [...ids.el_in, ...ids.el_out, ids.outdoor].filter(Boolean);
+    if (!ids.el_in.length || !ids.el_out.length || !ids.outdoor) return;
+    try {
+      this._statistics = await this._hass.callWS({
+        type: 'recorder/statistics_during_period',
+        start_time: new Date(startOfDay(Date.now(), COP_DAYS)).toISOString(),
+        end_time: new Date(startOfDay(Date.now())).toISOString(),
+        statistic_ids: wanted,
+        period: 'day',
+        types: ['mean'],
+      }) || {};
+      this._render();
+    } catch (err) {
+      console.warn('nibe-heatpump-card: statistics request failed', err);
+    }
+  }
+
+  /* One {start, temp, cop} per full day. */
+  _copPoints() {
+    const ids = this._ids;
+    const byDay = {};
+    for (const [group, list] of [['in', ids.el_in], ['out', ids.el_out], ['temp', [ids.outdoor]]]) {
+      for (const id of list) {
+        const unit = this._hass.states[id]?.attributes?.unit_of_measurement;
+        const scale = group === 'temp' ? 1 : unit === 'Wh' ? 0.001 : unit === 'MWh' ? 1000 : 1;
+        for (const row of this._statistics[id] || []) {
+          const mean = num(row.mean);
+          if (mean === null) continue;
+          const day = (byDay[startOfDay(new Date(row.start).getTime())] ??= { in: 0, out: 0, temp: null, n: 0 });
+          if (group === 'temp') day.temp = mean;
+          // A "_past_hour" sensor's daily mean times 24 is the day's total.
+          else { day[group] += mean * 24 * scale; day.n++; }
+        }
+      }
+    }
+    const expected = ids.el_in.length + ids.el_out.length;
+    return Object.entries(byDay)
+      .filter(([, d]) => d.temp !== null && d.n === expected && d.in > 1)
+      .map(([start, d]) => ({ start: Number(start), temp: d.temp, cop: d.out / d.in }));
   }
 
   _energyDays() {
@@ -359,6 +451,14 @@ class NibeHeatpumpCard extends HTMLElement {
     if (!btn) return;
     const { action, key, value } = btn.dataset;
     const entity_id = this._ids[key];
+    if (action === 'period') {
+      this._period = Number(value);
+      this._hover = null;
+      this._history = {};
+      this._render();
+      this._fetchHistory();
+      return;
+    }
     if (action === 'offset') {
       const s = this._state(key);
       if (!s) return;
@@ -448,8 +548,8 @@ class NibeHeatpumpCard extends HTMLElement {
     const layout = ['wide', 'standard', 'column'].includes(this._config.layout) ? this._config.layout : 'auto';
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="grid layout-${layout}">
       ${this._renderStatus(days)}${this._renderFlow()}${this._renderControls()}
-      ${this._renderDegreeMinutes()}${this._renderSupply()}
-      ${this._renderEnergy(days)}${this._renderHealth()}</div>`;
+      ${this._renderDegreeMinutes()}${this._renderSupply()}${this._renderHotWater()}
+      ${this._renderEnergy(days)}${this._renderCop()}${this._renderHealth()}</div>`;
     this._drawHover();
   }
 
@@ -507,7 +607,7 @@ class NibeHeatpumpCard extends HTMLElement {
         ${this._hot('exhaust_in', 74, 54, 70, [[this._t('air'), 'sub'], [this._val('exhaust_in', 1, '°')]])}
         <text x="150" y="86" text-anchor="middle" class="sub">→</text>
         ${this._hot('exhaust_out', 156, 54, 70, [[this._t('air'), 'sub'], [this._val('exhaust_out', 1, '°')]])}
-        ${inT === null || outT === null ? '' : `<text x="150" y="112" class="sub" text-anchor="middle">${esc(this._t('recovered', { v: `${this._fmt(inT - outT)}°` }))}</text>`}
+        ${inT === null || outT === null ? '' : `<text x="150" y="114" class="sub" text-anchor="middle">${esc(this._t('recovered', { v: `${this._fmt(inT - outT)}°` }))}</text>`}
         ${this._hot('hw_top', 106, 124, 88, [[this._val('hw_top', 1, '°')]])}
         <text x="150" y="176" class="sub" text-anchor="middle">${esc(this._t('hot_water').toLowerCase())}</text>
         ${this._hot('hw_charge', 106, 182, 88, [[this._val('hw_charge', 1, '°')]])}
@@ -517,6 +617,37 @@ class NibeHeatpumpCard extends HTMLElement {
         ${this._hot('pump_speed', 34, 210, 62, [[this._t('pump'), 'sub'], [this._val('pump_speed', 0, ' %'), 'sub']], 'start')}
         <text x="150" y="271" text-anchor="middle">${esc(this._t('radiators'))}</text>
       </svg></ha-card>`;
+  }
+
+  _renderCop() {
+    const points = this._copPoints().sort((a, b) => a.temp - b.temp);
+    const head = `<div class="head"><span>${esc(this._t('cop_vs'))}</span><span class="muted">${points.length ? esc(this._t('cop_days', { n: points.length })) : ''}</span></div>`;
+    if (points.length < 2) return `<ha-card class="copcard">${head}<div class="muted empty">${esc(this._t('cop_empty'))}</div></ha-card>`;
+    const low = Math.floor(points[0].temp / 5) * 5;
+    const high = Math.max(low + 5, Math.ceil(points[points.length - 1].temp / 5) * 5);
+    const top = Math.max(2, Math.ceil(Math.max(...points.map((p) => p.cop))));
+    const x = (t) => 26 + ((t - low) / (high - low)) * 260;
+    const y = (c) => 130 - (c / top) * 120;
+    const yAxis = [0, 0.5, 1].map((f) => `<line class="gridline" x1="26" x2="286" y1="${y(top * f)}" y2="${y(top * f)}"/>
+      <text class="sub" x="22" y="${y(top * f) + 3}" text-anchor="end">${esc(this._fmt(top * f, top % 2 ? 1 : 0))}</text>`).join('');
+    const xAxis = [low, (low + high) / 2, high].map((t) =>
+      `<text class="sub" x="${x(t)}" y="146" text-anchor="middle">${esc(this._fmt(t, t % 1 ? 1 : 0))}°</text>`).join('');
+    this._charts.copscatter = {
+      read: (at) => {
+        const p = points.reduce((a, b) => (Math.abs(x(b.temp) - at * 300) < Math.abs(x(a.temp) - at * 300) ? b : a));
+        return {
+          position: x(p.temp) / 300,
+          lines: [
+            new Date(p.start).toLocaleDateString(langOf(this._hass), { day: 'numeric', month: 'short' }),
+            `${this._t('outdoor')}: ${this._fmt(p.temp, 1)}°`, `${this._t('cop')}: ${this._fmt(p.cop, 1)}`,
+          ],
+        };
+      },
+    };
+    return `<ha-card class="copcard">${head}<div class="plot days" data-chart="copscatter">
+      <svg viewBox="0 0 300 150" role="img" aria-label="${esc(this._t('cop_vs'))}">${yAxis}${xAxis}
+        ${points.map((p) => `<circle class="copdot" cx="${x(p.temp).toFixed(1)}" cy="${y(p.cop).toFixed(1)}" r="3"/>`).join('')}</svg>
+      <div class="cursor" hidden></div><div class="tip" hidden></div></div></ha-card>`;
   }
 
   _row(label, content, key) {
@@ -557,48 +688,62 @@ class NibeHeatpumpCard extends HTMLElement {
       ${this._error ? `<div class="bad" role="alert">${esc(this._error)}</div>` : ''}</ha-card>`;
   }
 
-  /* Step chart of the last 24 h. `lines` are [series, css class, label]. */
-  _chart(id, lines, { threshold, shade, label, decimals = 0, unit = '' }) {
-    const now = Date.now();
-    const t0 = now - 24 * HOUR;
-    const points = lines.map(([series]) => {
-      const before = valueAt(series, t0);
-      const inside = (series || []).filter(([t, v]) => t > t0 && num(v) !== null).map(([t, v]) => [t, Number(v)]);
-      return before === null ? inside : [[t0, before], ...inside];
-    });
-    const values = points.flat().map((p) => p[1]);
-    if (!values.length) return `<div class="muted empty">${esc(this._t('no_data'))}</div>`;
-    if (threshold !== undefined) values.push(threshold);
-    let min = Math.min(...values);
-    let max = Math.max(...values);
-    if (max - min < 2) { max += 1; min -= 1; }
-    const x = (t) => ((t - t0) / (24 * HOUR)) * 1000;
-    const y = (v) => 4 + ((max - v) / (max - min)) * 132;
-    const paths = points.map((pts, i) => {
-      if (!pts.length) return '';
-      let d = `M${x(pts[0][0]).toFixed(1)} ${y(pts[0][1]).toFixed(1)}`;
-      for (const [t, v] of pts.slice(1)) d += `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`;
-      return `<path class="${lines[i][1]}" d="${d}H1000"/>`;
+  _periodButtons() {
+    return `<span class="periods" role="group" aria-label="${esc(this._t('period'))}">${Object.keys(PERIODS).map((h) =>
+      `<button class="ctl${Number(h) === this._period ? ' active' : ''}" aria-pressed="${Number(h) === this._period}" data-action="period" data-value="${h}">${h === '168' ? '7 d' : `${h} h`}</button>`).join('')}</span>`;
+  }
+
+  /* Smoothed chart of the selected period. `lines` are [series, css class, name, {axis, unit, decimals}]. */
+  _chart(id, lines, { threshold, shade, label }) {
+    const hours = this._period;
+    const span = hours * HOUR;
+    const t0 = Date.now() - span;
+    const series = lines.map(([raw, cls, name, opts = {}]) => ({
+      cls, name, right: opts.axis === 'right', unit: opts.unit || '', decimals: opts.decimals || 0,
+      points: resample(raw, t0, span, PERIODS[hours]),
+    }));
+    if (!series.some((l) => l.points.length)) return `<div class="muted empty">${esc(this._t('no_data'))}</div>`;
+    const domain = (right) => {
+      const values = series.filter((l) => l.right === right).flatMap((l) => l.points.map((p) => p[1]));
+      if (!values.length) return null;
+      if (!right && threshold !== undefined) values.push(threshold);
+      let min = Math.floor(Math.min(...values)) || 0;
+      let max = Math.ceil(Math.max(...values)) || 0;
+      if (max - min < 2) { max += 1; min -= 1; }
+      return { min, max, y: (v) => 4 + ((max - v) / (max - min)) * 132 };
+    };
+    const left = domain(false) || domain(true);
+    const right = domain(true);
+    const x = (t) => ((t - t0) / span) * 1000;
+    const paths = series.map((l) => {
+      const scale = l.right ? right : left;
+      return `<path class="${l.cls}" d="${smoothPath(l.points.map(([t, v]) => [x(t), scale.y(v)]))}"/>`;
     }).join('');
-    const bands = (shade || []).map(([a, b]) =>
+    const bands = (shade || []).filter(([, b]) => b > t0).map(([a, b]) =>
       `<rect class="shade" x="${x(Math.max(a, t0)).toFixed(1)}" y="0" width="${Math.max(1, x(b) - x(Math.max(a, t0))).toFixed(1)}" height="140"/>`).join('');
-    const limit = threshold === undefined ? '' : `<line class="limit" x1="0" x2="1000" y1="${y(threshold)}" y2="${y(threshold)}"/>`;
+    const grid = [4, 70, 136].map((y) => `<line class="gridline" x1="0" x2="1000" y1="${y}" y2="${y}"/>`).join('');
+    const limit = threshold === undefined ? '' : `<line class="limit" x1="0" x2="1000" y1="${left.y(threshold)}" y2="${left.y(threshold)}"/>`;
+    const axis = (d, cls) => `<div class="yaxis ${cls} muted">${[d.max, (d.max + d.min) / 2, d.min].map((v) => `<span>${esc(this._fmt(v))}</span>`).join('')}</div>`;
+    const locale = langOf(this._hass) === 'sv' ? 'sv-SE' : 'en-GB';
     this._charts[id] = {
       read: (at) => {
-        const t = t0 + at * 24 * HOUR;
-        const time = new Date(t).toLocaleTimeString(langOf(this._hass) === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+        const t = t0 + at * span;
+        const time = new Date(t).toLocaleString(locale, { ...(hours > 24 ? { weekday: 'short' } : {}), hour: '2-digit', minute: '2-digit' });
         const water = (shade || []).some(([a, b]) => t >= a && t < b);
-        const rows = lines.map(([, , name], i) => {
-          const v = valueAt(points[i], t);
-          return `${name}: ${v === null ? '—' : this._fmt(v, decimals) + unit}`;
+        // Show the recorded value, not the averaged curve.
+        const rows = lines.map(([raw], i) => {
+          const v = valueAt(raw, t);
+          return `${series[i].name}: ${v === null ? '—' : this._fmt(v, series[i].decimals) + series[i].unit}`;
         });
         return { position: at, lines: [water ? `${time}, ${this._t('hot_water').toLowerCase()}` : time, ...rows] };
       },
     };
-    return `<div class="chart"><div class="yaxis muted"><span>${esc(this._fmt(max))}</span><span>${esc(this._fmt(min))}</span></div>
-      <div class="plot" data-chart="${id}"><svg viewBox="0 0 1000 140" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">${bands}${limit}${paths}</svg>
+    const ticks = hours > 24 ? ['−7 d', `−${this._fmt(3.5, 1)} d`, '0'] : [`−${hours} h`, `−${hours / 2} h`, '0'];
+    return `<div class="chart${right ? ' dual' : ''}">${axis(left, 'left')}
+      <div class="plot" data-chart="${id}"><svg viewBox="0 0 1000 140" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">${bands}${grid}${limit}${paths}</svg>
         <div class="cursor" hidden></div><div class="tip" hidden></div></div>
-      <div class="xaxis muted"><span>−24 h</span><span>−12 h</span><span>0</span></div></div>`;
+      ${right ? axis(right, 'outaxis') : ''}
+      <div class="xaxis muted">${ticks.map((t) => `<span>${esc(t)}</span>`).join('')}</div></div>`;
   }
 
   _hotWaterPeriods() {
@@ -607,7 +752,7 @@ class NibeHeatpumpCard extends HTMLElement {
     series.forEach(([t, v], i) => {
       if (String(v).toLowerCase().includes('water')) periods.push([t, series[i + 1]?.[0] ?? Date.now()]);
     });
-    return periods.filter(([, end]) => end > Date.now() - 24 * HOUR);
+    return periods.filter(([, end]) => end > Date.now() - this._period * HOUR);
   }
 
   _renderDegreeMinutes() {
@@ -621,27 +766,35 @@ class NibeHeatpumpCard extends HTMLElement {
         : `<span class="${diff > 0 ? 'good' : 'warn'}">${esc(this._t(diff > 0 ? 'catching_up' : 'falling_behind', { d: `${diff > 0 ? '+' : ''}${this._fmt(diff)}` }))}</span>`;
     }
     return `<ha-card class="wide dmcard"><div class="head"><span>${esc(this._t('dm'))} <button class="link big" data-action="info" data-key="degree_minutes">${esc(this._val('degree_minutes'))}</button></span>${trend}</div>
-      ${this._chart('dm', [[series, 'dm', this._t('dm')]], { threshold: -700, label: this._t('dm') })}</ha-card>`;
-  }
-
-  _hotWaterPeriods() {
-    const series = this._history[this._ids.priority || this._ids.status] || [];
-    const periods = [];
-    series.forEach(([t, v], i) => {
-      if (String(v).toLowerCase().includes('water')) periods.push([t, series[i + 1]?.[0] ?? Date.now()]);
-    });
-    return periods.filter(([, end]) => end > Date.now() - 24 * HOUR);
+      <div class="subhead"><span class="muted"><i class="key dmkey"></i>${esc(this._t('dm_short'))} <i class="key outkey"></i>${esc(this._t('outdoor').toLowerCase())} °C</span>${this._periodButtons()}</div>
+      ${this._chart('dm', [
+        [series, 'dm', this._t('dm')],
+        [this._history[this._ids.outdoor], 'outline', this._t('outdoor'), { axis: 'right', unit: '°', decimals: 1 }],
+      ], { threshold: -700, label: this._t('dm') })}</ha-card>`;
   }
 
   _renderSupply() {
     const head = (key, label) => `<button class="link big" data-action="info" data-key="${key}">${esc(this._val(key, 1, '°'))}</button> <span class="muted">${esc(this._t(label))}</span>`;
     return `<ha-card class="wide supplycard"><div class="head"><span>${esc(this._t('supply'))}
         ${head('supply', 'actual')} ${head('supply_calc', 'calculated')}</span>
-        <span class="muted">${esc(this._t('shaded'))}</span></div>
+        </div>
+      <div class="subhead"><span class="muted">${esc(this._t('shaded'))}</span>${this._periodButtons()}</div>
       ${this._chart('supply', [
-        [this._history[this._ids.supply], 'actual', this._t('actual')],
-        [this._history[this._ids.supply_calc], 'calc', this._t('calculated')],
-      ], { shade: this._hotWaterPeriods(), label: this._t('supply'), decimals: 1, unit: '°' })}</ha-card>`;
+        [this._history[this._ids.supply], 'actual', this._t('actual'), { unit: '°', decimals: 1 }],
+        [this._history[this._ids.supply_calc], 'calc', this._t('calculated'), { unit: '°', decimals: 1 }],
+      ], { shade: this._hotWaterPeriods(), label: this._t('supply') })}</ha-card>`;
+  }
+
+  _renderHotWater() {
+    if (!this._ids.hw_top && !this._ids.hw_charge) return '';
+    const head = (key, label) => `<button class="link big" data-action="info" data-key="${key}">${esc(this._val(key, 1, '°'))}</button> <span class="muted">${esc(this._t(label))}</span>`;
+    return `<ha-card class="wide hwcard"><div class="head"><span>${esc(this._t('hot_water'))}
+        ${head('hw_top', 'top')} ${head('hw_charge', 'charge')}</span></div>
+      <div class="subhead"><span class="muted">${esc(this._t('shaded'))}</span>${this._periodButtons()}</div>
+      ${this._chart('hw', [
+        [this._history[this._ids.hw_top], 'actual', this._t('top'), { unit: '°', decimals: 1 }],
+        [this._history[this._ids.hw_charge], 'calc', this._t('charge'), { unit: '°', decimals: 1 }],
+      ], { shade: this._hotWaterPeriods(), label: this._t('hot_water') })}</ha-card>`;
   }
 
   _renderEnergy(days) {
@@ -655,28 +808,38 @@ class NibeHeatpumpCard extends HTMLElement {
     if (today.add !== null && today.in) addSub.push(this._t('of_el', { p: this._fmt((today.add / today.in) * 100) }));
     if (today.addCost !== null) addSub.push(`${this._fmt(today.addCost)} ${currency}`);
 
-    const maxIn = Math.max(0.1, ...days.map((d) => d.in ?? 0));
-    const maxCop = Math.max(1, ...days.map((d) => cop(d) ?? 0));
+    const nice = (v) => {
+      const step = 10 ** Math.floor(Math.log10(v));
+      return [1, 2, 4, 5, 10].map((f) => f * step).find((n) => n >= v);
+    };
+    const maxIn = nice(Math.max(1, ...days.map((d) => d.in ?? 0)));
+    const maxCop = nice(Math.max(1, ...days.map((d) => cop(d) ?? 0)));
+    const axes = [0, 0.5, 1].map((f) => {
+      const y = 90 - f * 76;
+      return `<line class="gridline" x1="30" x2="276" y1="${y}" y2="${y}"/>
+        <text class="sub" x="26" y="${y + 3}" text-anchor="end">${esc(this._fmt(maxIn * f, maxIn < 4 ? 1 : 0))}</text>
+        <text class="sub coptext" x="280" y="${y + 3}">${esc(this._fmt(maxCop * f, maxCop < 4 ? 1 : 0))}</text>`;
+    }).join('');
     const bars = days.map((d, i) => {
-      const x = 12 + i * 41;
+      const x = 34 + i * 35;
       const total = ((d.in ?? 0) / maxIn) * 76;
       const add = Math.min(total, ((d.add ?? 0) / maxIn) * 76);
       const day = new Date(d.start).toLocaleDateString(langOf(this._hass), { weekday: 'short' });
-      return `<rect class="el" x="${x}" y="${90 - total + add}" width="26" height="${total - add}"/>
-        <rect class="add" x="${x}" y="${90 - total}" width="26" height="${add}"/>
-        <text class="sub" x="${x + 13}" y="106" text-anchor="middle">${esc(day)}</text>`;
+      return `<rect class="el" x="${x}" y="${90 - total + add}" width="22" height="${total - add}"/>
+        <rect class="add" x="${x}" y="${90 - total}" width="22" height="${add}"/>
+        <text class="sub" x="${x + 11}" y="106" text-anchor="middle">${esc(day)}</text>`;
     }).join('');
-    const dots = days.map((d, i) => (cop(d) === null ? null : [25 + i * 41, 90 - (cop(d) / maxCop) * 80])).filter(Boolean);
+    const dots = days.map((d, i) => (cop(d) === null ? null : [45 + i * 35, 90 - (cop(d) / maxCop) * 76])).filter(Boolean);
     const line = dots.length ? `<path class="cop" d="M${dots.map((p) => p.join(' ')).join('L')}"/>
       ${dots.map(([x, y]) => `<circle class="copdot" cx="${x}" cy="${y}" r="3"/>`).join('')}` : '';
 
     const kwh = (v) => (v === null ? '—' : `${this._fmt(v, 1)} kWh`);
     this._charts.energy = {
       read: (at) => {
-        const i = Math.min(days.length - 1, Math.max(0, Math.floor((at * 300 - 4.5) / 41)));
+        const i = Math.min(days.length - 1, Math.max(0, Math.floor((at * 300 - 27.5) / 35)));
         const d = days[i];
         return {
-          position: (25 + i * 41) / 300,
+          position: (45 + i * 35) / 300,
           lines: [
             new Date(d.start).toLocaleDateString(langOf(this._hass), { weekday: 'long', day: 'numeric', month: 'short' }),
             `${this._t('el')}: ${kwh(d.in)}`, `${this._t('additive')}: ${kwh(d.add)}`, `${this._t('heat')}: ${kwh(d.out)}`,
@@ -692,7 +855,7 @@ class NibeHeatpumpCard extends HTMLElement {
         ${this._tile(this._t('cop_yesterday'), this._fmt(cop(yesterday), 1), yearIn && yearOut !== null ? this._t('cop_year', { v: this._fmt(yearOut / yearIn, 1) }) : '', 'year_out')}
         ${this._tile(this._t('add_today'), today.add === null ? '—' : `${this._fmt(today.add, 1)} kWh`, addSub.join(', '), 'add_heat')}
       </div>
-      <div class="plot days" data-chart="energy"><svg viewBox="0 0 300 110" role="img" aria-label="${esc(this._t('energy'))}">${bars}${line}</svg>
+      <div class="plot days" data-chart="energy"><svg viewBox="0 0 300 110" role="img" aria-label="${esc(this._t('energy'))}">${axes}${bars}${line}</svg>
         <div class="cursor" hidden></div><div class="tip" hidden></div></div>
       <div class="muted">${esc(this._t('legend'))}</div></ha-card>`;
   }
@@ -736,20 +899,30 @@ const STYLE = `
   .layout-standard { max-width:1200px; margin:0 auto; }
   .layout-column { max-width:600px; margin:0 auto; }
   @container (min-width:680px) { .grid:not(.layout-column) { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-  @container (min-width:1300px) { .layout-auto { grid-template-columns:repeat(3,minmax(0,1fr)) !important; grid-template-areas:'status status status' 'flow dm dm' 'flow supply supply' 'controls energy health'; } }
-  @container (min-width:900px) { .layout-wide { grid-template-columns:repeat(3,minmax(0,1fr)) !important; grid-template-areas:'status status status' 'flow dm dm' 'flow supply supply' 'controls energy health'; } }
+  @container (min-width:1300px) { .layout-auto { grid-template-columns:repeat(3,minmax(0,1fr)) !important; grid-template-areas:'status status status' 'flow dm dm' 'flow supply supply' 'controls hw hw' 'energy copc health'; } }
+  @container (min-width:900px) { .layout-wide { grid-template-columns:repeat(3,minmax(0,1fr)) !important; grid-template-areas:'status status status' 'flow dm dm' 'flow supply supply' 'controls hw hw' 'energy copc health'; } }
   ha-card { padding:12px 16px; min-width:0; }
   .wide { grid-column:1 / -1; }
-  @container (min-width:1300px) { .layout-auto > * { grid-area:var(--area); } }
-  @container (min-width:900px) { .layout-wide > * { grid-area:var(--area); } }
+  @container (min-width:1300px) { .grid.layout-auto > * { grid-area:var(--area); } }
+  @container (min-width:900px) { .grid.layout-wide > * { grid-area:var(--area); } }
   .status { --area:status; } .flow { --area:flow; } .dmcard { --area:dm; } .supplycard { --area:supply; }
-  .controls { --area:controls; } .energy { --area:energy; } .health { --area:health; }
+  .controls { --area:controls; } .energy { --area:energy; } .health { --area:health; } .hwcard { --area:hw; } .copcard { --area:copc; }
+  @container (min-width:680px) { .copcard { grid-column:1 / -1; } }
   .flow { display:flex; flex-direction:column; } .flow svg { max-width:520px; margin:auto; }
   .hot, .row[role="button"] { cursor:pointer; }
   .hot rect { fill:transparent; } .hot:hover rect, .hot:focus-visible rect { fill:var(--divider-color); fill-opacity:.4; }
   .link { border:0; padding:0; min-height:44px; min-width:44px; }
   .chart { display:grid; grid-template-columns:auto minmax(0,1fr); gap:2px 8px; }
+  .chart.dual { grid-template-columns:auto minmax(0,1fr) auto; }
+  .subhead { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+  .periods { display:flex; gap:4px; margin-left:auto; }
+  .key { display:inline-block; width:10px; height:3px; margin:0 4px; vertical-align:middle; }
+  .dmkey { background:var(--primary-color); } .outkey { background:var(--success-color); }
+  .gridline { stroke:var(--divider-color); stroke-width:1; }
+  .outline { fill:none; stroke-width:2; stroke:var(--success-color); }
+  svg text.coptext { fill:var(--success-color); }
   .yaxis { display:flex; flex-direction:column; justify-content:space-between; text-align:right; min-width:28px; }
+  .yaxis.outaxis { text-align:left; color:var(--success-color); }
   .xaxis { grid-column:2; display:flex; justify-content:space-between; }
   .plot { position:relative; touch-action:pan-y; }
   .chart .plot svg { height:150px; }

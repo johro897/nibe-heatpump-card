@@ -45,6 +45,9 @@ function mockHass({ language = 'sv' } = {}) {
       else if (id.endsWith('degree_minutes')) v = Math.round(age < 6 ? -684 - age * 30 : -860 + (age - 6) * 25);
       else if (id.endsWith('supply_line_bt2')) v = age > 17 && age < 19 ? 52 : 36 + Math.sin(time / H) * 1.5;
       else if (id.endsWith('calculated_supply_climate_system_1')) v = 35 + Math.sin(time / H / 8);
+      else if (id.endsWith('outd_temp_bt1')) v = -3 + 3 * Math.sin(time / H / 4);
+      else if (id.endsWith('top_bt7')) v = age > 17 && age < 19 ? 46 + (19 - age) * 3 : 48 + Math.sin(time / H / 3);
+      else if (id.endsWith('charging_bt6')) v = age > 17 && age < 19 ? 40 + (19 - age) * 6 : 46 + Math.sin(time / H / 3) * 2;
       else if (id.endsWith('priority')) v = age > 17 && age < 19 ? 'Hot water' : 'Heating';
       else if (id.endsWith('compressor_starter')) v = 9475 - Math.floor(age / 4);
       else v = -4.5;
@@ -58,8 +61,17 @@ function mockHass({ language = 'sv' } = {}) {
     language,
     calls,
     callService: async (domain, service, data) => calls.push({ domain, service, data }),
-    callWS: async (msg) => Object.fromEntries(msg.entity_ids.map((id) =>
-      [id, history(id, Date.parse(msg.start_time), Date.parse(msg.end_time))])),
+    callWS: async (msg) => {
+      if (msg.type === 'recorder/statistics_during_period') {
+        return Object.fromEntries(msg.statistic_ids.map((id) => [id, Array.from({ length: 40 }, (_, i) => {
+          const temp = -10 + ((i * 7) % 20);
+          const mean = id.endsWith('outd_temp_bt1') ? temp : id.includes('produced') ? 1.5 * (3.4 + temp * 0.06) : 1.5;
+          return { start: Date.parse(msg.end_time) - (i + 1) * 24 * H + H, mean };
+        })]));
+      }
+      return Object.fromEntries(msg.entity_ids.map((id) =>
+        [id, history(id, Date.parse(msg.start_time), Date.parse(msg.end_time))]));
+    },
   };
 }
 

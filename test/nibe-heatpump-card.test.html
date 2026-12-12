@@ -30,7 +30,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const y = days[days.length - 2];
   check('yesterday has 24 h of energy and cost', y.in > 30 && y.in < 45 && y.cost > 20 && y.out / y.in > 2.5);
   check('degree minute trend', /Hämtar in, \+(9\d|10\d)/.test(text()));
-  check('charts drawn', root.querySelectorAll('path.dm, path.actual, path.calc, path.cop').length === 4 && root.querySelectorAll('.chart .plot svg').length === 2);
+  check('charts drawn', root.querySelectorAll('.chart .plot svg').length === 3 && root.querySelectorAll('.chart path').length === 6);
   check('hot water shaded', root.querySelectorAll('rect.shade').length > 0);
   check('filter OK below limit', text().includes('OK, −4,5 %'));
   check('no undefined or NaN', !/undefined|NaN|\[object/.test(root.innerHTML));
@@ -48,12 +48,25 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const tip = plot.querySelector('.tip');
     check(`hover shows values: ${id}`, !tip.hidden && /\d/.test(tip.textContent) && !/undefined|NaN/.test(tip.textContent));
   }
+  check('curves are smooth', root.querySelector('path.actual').getAttribute('d').includes('C'));
+  check('outdoor line with right axis', !!root.querySelector('.dmcard path.outline') && !!root.querySelector('.dmcard .yaxis.outaxis'));
+  check('energy has value axes', root.querySelectorAll('.energy svg .gridline').length === 3 && root.querySelectorAll('.energy svg text.coptext').length === 3);
+  check('COP scatter from statistics', root.querySelectorAll('.copcard circle').length === 40);
+  for (const h of [6, 168, 24]) {
+    root.querySelector(`[data-action="period"][data-value="${h}"]`).click();
+    await wait(30);
+    check(`period ${h} h drawn`, root.querySelectorAll('.chart path').length === 6 && root.querySelector('.xaxis').textContent.includes(h === 168 ? '−7 d' : `−${h} h`));
+  }
+  check('period buttons are 44 px', [...root.querySelectorAll('.periods .ctl')].every((e) => e.getBoundingClientRect().height >= 44));
   const columns = () => getComputedStyle(root.querySelector('.grid')).gridTemplateColumns.split(' ').length;
   for (const [width, layout, expected] of [[1600, 'auto', 3], [900, 'auto', 2], [400, 'auto', 1], [1000, 'wide', 3], [1600, 'standard', 2], [900, 'column', 1]]) {
     card.style.width = `${width}px`;
     card._config.layout = layout;
     card._render();
     check(`${layout} at ${width}px has ${expected} columns`, columns() === expected);
+    const boxes = [...root.querySelectorAll('.grid > *')].map((e) => e.getBoundingClientRect());
+    check(`${layout} at ${width}px: no overlapping cards`, boxes.every((a, i) => boxes.every((b, j) => i >= j
+      || a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1)));
   }
   card.style.width = '';
 

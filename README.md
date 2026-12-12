@@ -1,0 +1,61 @@
+# Nibe Heat Pump Card
+
+A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUplink** integration (developed against an F730).
+
+![Card](screenshots/card.png)
+
+*Screenshot with made-up demo data.*
+
+## Features
+
+- Status: current activity, compressor frequency, alarms, connection, outdoor and hot water temperature, power, cost today, fan
+- Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
+- Controls: heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control
+- Graphs (24 h): degree minutes with trend, supply line actual vs. calculated with hot water periods shaded
+- Energy (7 days): electricity, additive heater share, COP and cost
+- Health: filter watch based on air flow, compressor starts, alarm code (183 shown as defrost), operating time, firmware
+- English and Swedish, visual editor, follows your theme
+
+## Installation
+
+Manual:
+
+1. Copy `nibe-heatpump-card.js` to `config/www/`.
+2. Add the resource `/local/nibe-heatpump-card.js` as a JavaScript module under Settings → Dashboards → Resources.
+3. Add the card to a view. A panel view gives it the full width:
+
+```yaml
+title: Värmepump
+type: panel
+cards:
+  - type: custom:nibe-heatpump-card
+    price_entity: sensor.your_electricity_price
+```
+
+## Options
+
+| Option | Default | Description |
+|---|---|---|
+| `prefix` | detected | Entity prefix, for example `f730_cu_3x400v`. Detected from the `*_degree_minutes` sensor. |
+| `price_entity` | – | Electricity price per kWh. Without it no cost is shown. Units starting with `öre` are converted. |
+| `price_addon` | `0` | Grid fee and tax added per kWh, in the main currency unit. |
+| `currency` | `kr` | Text after costs. |
+| `filter_limit` | – | Warn when "decrease from reference value" reaches this percentage. |
+| `entities` | – | Override single entities, for example `entities: { supply: sensor.my_supply }`. |
+
+## Notes
+
+- Energy, COP and cost come from the pump's `*_past_hour` sensors and the recorder history. Days older than your recorder retention are empty, and only completed hours are counted.
+- The additive heater's energy is assumed to be included in the "used" sensors.
+- myUplink is a cloud service, so changes can take a few minutes to show.
+- Operating mode and maximum additive power are shown but cannot be changed from the card.
+
+## Troubleshooting
+
+- **"No Nibe entities found"**: set `prefix` in the editor.
+- **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
+
+## Changelog
+
+### 0.1.0
+- First version.

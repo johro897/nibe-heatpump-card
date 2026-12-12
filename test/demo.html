@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>nibe-heatpump-card demo</title></head>
+<body>
+<script src="mock-hass.js"></script>
+<script src="../nibe-heatpump-card.js"></script>
+<script>
+const card = document.createElement('nibe-heatpump-card');
+card.setConfig({ price_entity: 'sensor.test_price', filter_limit: 10 });
+document.body.appendChild(card);
+card.hass = mockHass();
+</script>
+</body>
+</html>

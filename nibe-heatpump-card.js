@@ -1,0 +1,722 @@
+/**
+ * Nibe Heat Pump Card
+ * Status, flow schematic, controls, graphs, energy cost and health for a
+ * Nibe heat pump exposed through the Home Assistant myUplink integration.
+ */
+const CARD_VERSION = '0.1.0';
+
+const HOUR = 3600e3;
+const HISTORY_TTL = 5 * 60e3;
+
+/* key: [domain, ...object id suffixes after the pump prefix] */
+const ENTITIES = {
+  status: ['sensor', 'status'],
+  priority: ['sensor', 'priority'],
+  compressor_status: ['sensor', 'status_compressor'],
+  compressor_hz: ['sensor', 'current_compressor_frequency'],
+  degree_minutes: ['sensor', 'degree_minutes'],
+  add_heat: ['sensor', 'int_elec_add_heat'],
+  add_heat_power: ['sensor', 'power_internal_add_heat'],
+  power: ['sensor', 'el_current_power_consumption'],
+  pump_running: ['binary_sensor', 'pump_heating_medium_gp1'],
+  pump_speed: ['sensor', 'heating_medium_pump_speed_gp1'],
+  outdoor: ['sensor', 'current_outd_temp_bt1'],
+  supply: ['sensor', 'supply_line_bt2'],
+  supply_calc: ['sensor', 'calculated_supply_climate_system_1'],
+  return: ['sensor', 'return_line_bt3'],
+  exhaust_in: ['sensor', 'exhaust_air_bt20'],
+  exhaust_out: ['sensor', 'extract_air_bt21'],
+  hw_top: ['sensor', 'hot_water_top_bt7'],
+  hw_charge: ['sensor', 'hot_water_charging_bt6'],
+  hw_time: ['sensor', 'hot_water_amount'],
+  fan_speed: ['sensor', 'exhaust_air_fan_speed'],
+  airflow: ['sensor', 'value_air_velocity_sensor_bs1'],
+  filter: ['sensor', 'decrease_from_reference_value'],
+  starts: ['sensor', 'compressor_starter'],
+  oper_time: ['sensor', 'oper_time'],
+  year_in: ['sensor', '1_years_consumption'],
+  year_out: ['sensor', '1_years_production'],
+  alarm: ['binary_sensor', 'larm', 'alarm'],
+  alarm_code: ['sensor', 'alarms'],
+  connected: ['binary_sensor', 'uppkoppling', 'connectivity'],
+  firmware: ['update', 'firmware'],
+  heating_offset: ['number', 'heating_offset_climate_system_1'],
+  comfort_mode: ['select', 'comfort_mode'],
+  temporary_lux: ['select', 'temporary_lux'],
+  ventilation: ['switch', 'increased_ventilation'],
+  smart_control: ['switch', 'smart_control'],
+  op_mode: ['select', 'op_mode'],
+  max_add: ['select', 'set_max_electrical_add'],
+};
+
+const TRANSLATIONS = {
+  en: {
+    heating: 'Heating the house', hotwater: 'Making hot water', idle: 'Idle', cooling: 'Cooling',
+    connected: 'Connected', disconnected: 'Disconnected', no_alarm: 'No alarms', alarm: 'Alarm', defrost: 'Defrosting',
+    outdoor: 'Outdoors', hot_water: 'Hot water', about_min: 'about {n} min', power: 'Electric power', add_heat: 'additive {v}',
+    cost_today: 'Cost today', fan: 'Fan', flow: 'Flow', compressor: 'Compressor', air: 'air',
+    recovered: '{v} recovered from exhaust air', radiators: 'Radiators and floor', supply_short: 'supply', return_short: 'return', pump: 'pump',
+    controls: 'Controls', offset: 'Heating offset', lower: 'Lower', raise: 'Raise', extra_hw: 'Extra hot water',
+    boost_vent: 'Increased ventilation', smart: 'Smart Control', on: 'On', off: 'Off', readonly: 'read only',
+    op_line: 'Mode {mode}, max additive {max}', failed: 'Could not change the setting',
+    dm: 'Degree minutes', catching_up: 'Catching up, {d} in 3 h', falling_behind: 'Falling behind, {d} in 3 h', steady: 'Steady',
+    supply: 'Supply line', actual: 'actual', calculated: 'calculated', shaded: 'shaded = hot water',
+    energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'year {v}',
+    add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'Blue electricity, orange additive, green COP',
+    health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}',
+    starts: 'Compressor starts', today: '{n} today', per_start: 'average {h} h per start',
+    alarm_code: 'Alarm code', oper_time: 'Operating time', firmware: 'Firmware', current: 'Up to date', update: 'Update available',
+    no_data: 'No data', not_found: 'No Nibe entities found. Set the entity prefix in the card editor.',
+    ed_prefix: 'Entity prefix (empty = detect)', ed_price: 'Electricity price sensor', ed_addon: 'Grid fee and tax per kWh',
+    ed_currency: 'Currency', ed_filter: 'Filter warning at (%)', ed_entities: 'Entity overrides',
+  },
+  sv: {
+    heating: 'Värmer huset', hotwater: 'Gör varmvatten', idle: 'Vilar', cooling: 'Kyler',
+    connected: 'Ansluten', disconnected: 'Frånkopplad', no_alarm: 'Inga larm', alarm: 'Larm', defrost: 'Avfrostar',
+    outdoor: 'Ute', hot_water: 'Varmvatten', about_min: 'ca {n} min', power: 'Eleffekt', add_heat: 'tillsats {v}',
+    cost_today: 'Kostnad i dag', fan: 'Fläkt', flow: 'Flöde', compressor: 'Kompressor', air: 'luft',
+    recovered: '{v} återvunnet ur frånluften', radiators: 'Element och golv', supply_short: 'fram', return_short: 'retur', pump: 'pump',
+    controls: 'Styrning', offset: 'Värmeoffset', lower: 'Sänk', raise: 'Höj', extra_hw: 'Extra varmvatten',
+    boost_vent: 'Forcerad ventilation', smart: 'Smart Control', on: 'På', off: 'Av', readonly: 'visas bara',
+    op_line: 'Driftläge {mode}, max tillsats {max}', failed: 'Det gick inte att ändra inställningen',
+    dm: 'Gradminuter', catching_up: 'Hämtar in, {d} på 3 h', falling_behind: 'Halkar efter, {d} på 3 h', steady: 'Stabilt',
+    supply: 'Framledning', actual: 'faktisk', calculated: 'beräknad', shaded: 'skuggat = varmvatten',
+    energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'året {v}',
+    add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'Blå el, orange tillsats, grön värmefaktor',
+    health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}',
+    starts: 'Kompressorstarter', today: '{n} i dag', per_start: 'snitt {h} h per start',
+    alarm_code: 'Larmkod', oper_time: 'Drifttid', firmware: 'Programvara', current: 'Aktuell', update: 'Uppdatering finns',
+    no_data: 'Data saknas', not_found: 'Hittar inga Nibe-entiteter. Ange entitetsprefix i kortets editor.',
+    ed_prefix: 'Entitetsprefix (tomt = sök upp)', ed_price: 'Sensor för elpris', ed_addon: 'Nätavgift och skatt per kWh',
+    ed_currency: 'Valuta', ed_filter: 'Filtervarning vid (%)', ed_entities: 'Egna entiteter',
+  },
+};
+
+/* Values the integration reports in English, shown translated. */
+const OPTION_LABELS = {
+  sv: {
+    economy: 'Spar', normal: 'Normal', luxury: 'Lyx', lux: 'Lyx', off: 'Av', 'one time increase': 'En gång',
+    auto: 'auto', manual: 'manuellt', 'add. heat only': 'endast tillsats',
+  },
+};
+
+const langOf = (hass) => (String(hass?.locale?.language || hass?.language || 'en').startsWith('sv') ? 'sv' : 'en');
+const tr = (lang, key, vars = {}) =>
+  Object.entries(vars).reduce((s, [k, v]) => s.replace(`{${k}}`, v), TRANSLATIONS[lang][key] ?? TRANSLATIONS.en[key] ?? key);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const startOfDay = (ms, back = 0) => {
+  const d = new Date(ms);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - back);
+  return d.getTime();
+};
+
+/* Last numeric value recorded at or before `time`, or null. */
+function valueAt(series, time) {
+  let found = null;
+  for (const [t, v] of series || []) {
+    if (t > time) break;
+    found = v;
+  }
+  return num(found);
+}
+
+/*
+ * A "_past_hour" sensor holds the total of the previous hour, so the total for
+ * the hour starting at `hourStart` is read late in the following hour.
+ */
+function hourTotal(series, hourStart, now) {
+  if (now < hourStart + HOUR * 1.25) return null;
+  return valueAt(series, Math.min(hourStart + HOUR * 1.75, now));
+}
+
+class NibeHeatpumpCard extends HTMLElement {
+  static getConfigElement() {
+    return document.createElement('nibe-heatpump-card-editor');
+  }
+
+  static getStubConfig() {
+    return {};
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._history = {};
+    this._fetchedAt = 0;
+    this.shadowRoot.addEventListener('click', (ev) => this._onClick(ev));
+    this.shadowRoot.addEventListener('change', (ev) => this._onChange(ev));
+    this.shadowRoot.addEventListener('focusout', () => setTimeout(() => this._pendingRender && this._render(), 0));
+  }
+
+  setConfig(config) {
+    if (!config) throw new Error('Invalid configuration');
+    this._config = { ...config };
+    this._ids = null;
+    this._key = null;
+    this._history = {};
+    this._fetchedAt = 0;
+    if (this._hass) this.hass = this._hass;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._config) return;
+    const count = Object.keys(hass.states).length;
+    if (!this._ids || count !== this._stateCount) {
+      this._stateCount = count;
+      this._ids = this._resolve();
+    }
+    const key = langOf(hass) + Object.values(this._ids).flat().map((id) => {
+      const s = hass.states[id];
+      return s ? `${s.state}|${s.last_updated}` : '-';
+    }).join(';');
+    if (Date.now() - this._fetchedAt > HISTORY_TTL) this._fetchHistory();
+    if (key === this._key) return;
+    this._key = key;
+    this._render();
+  }
+
+  getCardSize() {
+    return 20;
+  }
+
+  getGridOptions() {
+    return { columns: 'full' };
+  }
+
+  /* ---------- entity discovery ---------- */
+
+  _resolve() {
+    const states = this._hass.states;
+    const all = Object.keys(states);
+    let prefix = String(this._config.prefix || '').trim();
+    if (!prefix) {
+      const hit = all.find((id) => /^sensor\..+_degree_minutes$/.test(id));
+      if (hit) prefix = hit.slice('sensor.'.length, -'_degree_minutes'.length);
+    }
+    const find = (domain, suffix) => {
+      const exact = `${domain}.${prefix}_${suffix}`;
+      if (states[exact]) return exact;
+      // Entities placed in an area can carry the area name before the prefix.
+      return all.find((id) => id.startsWith(`${domain}.`) && id.endsWith(`_${prefix}_${suffix}`));
+    };
+    const ids = {};
+    const overrides = this._config.entities || {};
+    for (const [key, [domain, ...suffixes]] of Object.entries(ENTITIES)) {
+      ids[key] = overrides[key] || (prefix && suffixes.map((s) => find(domain, s)).find(Boolean)) || '';
+    }
+    ids.price = this._config.price_entity || '';
+    const hourly = prefix
+      ? all.filter((id) => id.startsWith('sensor.') && id.includes(`${prefix}_`) && id.endsWith('_past_hour'))
+      : [];
+    ids.el_add = hourly.filter((id) => id.includes('used_by_additional_heater'));
+    ids.el_out = hourly.filter((id) => !ids.el_add.includes(id) && id.includes('produced'));
+    ids.el_in = hourly.filter((id) => !ids.el_add.includes(id) && !ids.el_out.includes(id) && /(^|_)used(_|$)/.test(id));
+    return ids;
+  }
+
+  /* ---------- state helpers ---------- */
+
+  _state(key) {
+    const s = this._hass.states[this._ids[key]];
+    return s && s.state !== 'unavailable' && s.state !== 'unknown' ? s : null;
+  }
+
+  _num(key) {
+    return num(this._state(key)?.state);
+  }
+
+  _t(key, vars) {
+    return tr(langOf(this._hass), key, vars);
+  }
+
+  _fmt(value, decimals = 0) {
+    if (value === null || value === undefined) return '—';
+    return value.toLocaleString(langOf(this._hass) === 'sv' ? 'sv-SE' : 'en-GB', {
+      minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+    });
+  }
+
+  _val(key, decimals = 0, unit = '') {
+    const v = this._num(key);
+    return v === null ? '—' : this._fmt(v, decimals) + unit;
+  }
+
+  _option(value) {
+    const label = OPTION_LABELS[langOf(this._hass)]?.[String(value).toLowerCase()];
+    return label || value;
+  }
+
+  /* ---------- history ---------- */
+
+  async _history_query(ids, start) {
+    if (!ids.length) return {};
+    const result = await this._hass.callWS({
+      type: 'history/history_during_period',
+      start_time: new Date(start).toISOString(),
+      end_time: new Date().toISOString(),
+      entity_ids: ids,
+      minimal_response: true,
+      no_attributes: true,
+      significant_changes_only: false,
+    });
+    const out = {};
+    for (const [id, rows] of Object.entries(result || {})) {
+      out[id] = rows.map((r) => [(r.lu ?? r.lc) * 1000, r.s]);
+    }
+    return out;
+  }
+
+  async _fetchHistory() {
+    if (!this._hass.callWS) return;
+    this._fetchedAt = Date.now();
+    const ids = this._ids;
+    const now = Date.now();
+    const short = [ids.degree_minutes, ids.supply, ids.supply_calc, ids.priority || ids.status, ids.starts].filter(Boolean);
+    const long = [...ids.el_in, ...ids.el_out, ...ids.el_add, ids.price, ids.filter].filter(Boolean);
+    try {
+      const [day, week] = await Promise.all([
+        this._history_query(short, Math.min(now - 24 * HOUR, startOfDay(now))),
+        this._history_query(long, startOfDay(now, 7)),
+      ]);
+      this._history = { ...day, ...week };
+      this._render();
+    } catch (err) {
+      console.warn('nibe-heatpump-card: history request failed', err);
+    }
+  }
+
+  _energyDays() {
+    const now = Date.now();
+    const ids = this._ids;
+    const addon = num(this._config.price_addon) ?? 0;
+    const priceUnit = this._hass.states[ids.price]?.attributes?.unit_of_measurement || '';
+    const priceScale = /^(öre|ore|c|¢)/i.test(priceUnit) ? 0.01 : 1;
+    const sum = (list, hourStart) => {
+      let total = null;
+      for (const id of list) {
+        const v = hourTotal(this._history[id], hourStart, now);
+        if (v === null) continue;
+        const unit = this._hass.states[id]?.attributes?.unit_of_measurement;
+        total = (total ?? 0) + v * (unit === 'Wh' ? 0.001 : unit === 'MWh' ? 1000 : 1);
+      }
+      return total;
+    };
+    const days = [];
+    for (let back = 6; back >= 0; back--) {
+      const start = startOfDay(now, back);
+      const end = back ? startOfDay(now, back - 1) : now;
+      const day = { start, in: null, out: null, add: null, cost: null, addCost: null };
+      for (let t = start; t < end; t += HOUR) {
+        const used = sum(ids.el_in, t);
+        const out = sum(ids.el_out, t);
+        const add = sum(ids.el_add, t);
+        if (used !== null) day.in = (day.in ?? 0) + used;
+        if (out !== null) day.out = (day.out ?? 0) + out;
+        if (add !== null) day.add = (day.add ?? 0) + add;
+        const price = valueAt(this._history[ids.price], t + HOUR / 2);
+        if (price !== null && used !== null) day.cost = (day.cost ?? 0) + used * (price * priceScale + addon);
+        if (price !== null && add !== null) day.addCost = (day.addCost ?? 0) + add * (price * priceScale + addon);
+      }
+      days.push(day);
+    }
+    return days;
+  }
+
+  /* ---------- controls ---------- */
+
+  async _call(domain, service, data) {
+    try {
+      this._error = '';
+      await this._hass.callService(domain, service, data);
+    } catch (err) {
+      console.warn('nibe-heatpump-card: service call failed', err);
+      this._error = this._t('failed');
+      this._offset = null;
+      this._render();
+    }
+  }
+
+  _onClick(ev) {
+    const btn = ev.composedPath().find((el) => el.dataset?.action);
+    if (!btn) return;
+    const { action, key, value } = btn.dataset;
+    const entity_id = this._ids[key];
+    if (action === 'offset') {
+      const s = this._state(key);
+      if (!s) return;
+      const min = num(s.attributes.min) ?? -10;
+      const max = num(s.attributes.max) ?? 10;
+      this._offset = Math.min(max, Math.max(min, (this._offset ?? Number(s.state)) + Number(value)));
+      clearTimeout(this._offsetTimer);
+      // Collect rapid presses into one cloud call.
+      this._offsetTimer = setTimeout(async () => {
+        const target = this._offset;
+        await this._call('number', 'set_value', { entity_id, value: target });
+        setTimeout(() => {
+          if (this._offset === target) {
+            this._offset = null;
+            this._render();
+          }
+        }, 30000);
+      }, 900);
+      this._render();
+    } else if (action === 'select') {
+      this._call('select', 'select_option', { entity_id, option: value });
+    } else if (action === 'toggle') {
+      this._call('switch', 'toggle', { entity_id });
+    } else if (action === 'info') {
+      this.dispatchEvent(new CustomEvent('hass-more-info', { bubbles: true, composed: true, detail: { entityId: entity_id } }));
+    }
+  }
+
+  _onChange(ev) {
+    const el = ev.target;
+    if (el.tagName !== 'SELECT') return;
+    this._call('select', 'select_option', { entity_id: this._ids[el.dataset.key], option: el.value });
+    el.blur();
+  }
+
+  /* ---------- rendering ---------- */
+
+  _render() {
+    if (!this._hass || !this._ids) return;
+    // Redrawing would close an open dropdown.
+    if (this.shadowRoot.activeElement?.tagName === 'SELECT') {
+      this._pendingRender = true;
+      return;
+    }
+    this._pendingRender = false;
+    if (!this._ids.degree_minutes && !this._ids.status) {
+      this.shadowRoot.innerHTML = `<ha-card><div style="padding:16px">${esc(this._t('not_found'))}</div></ha-card>`;
+      return;
+    }
+    const days = this._energyDays();
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="grid">
+      ${this._renderStatus(days)}${this._renderFlow()}${this._renderControls()}
+      ${this._renderDegreeMinutes()}${this._renderSupply()}
+      ${this._renderEnergy(days)}${this._renderHealth()}</div>`;
+  }
+
+  _tile(label, value, sub, key) {
+    return `<button class="tile" data-action="info" data-key="${key}"><span class="muted">${esc(label)}</span>
+      <span class="big">${esc(value)}</span><span class="muted">${esc(sub)}</span></button>`;
+  }
+
+  _renderStatus(days) {
+    const status = this._state('priority')?.state || this._state('status')?.state || '';
+    const low = status.toLowerCase();
+    const activity = low.includes('water') ? 'hotwater' : low.includes('heat') ? 'heating'
+      : low.includes('cool') ? 'cooling' : low === 'off' ? 'idle' : null;
+    const hz = this._num('compressor_hz');
+    const connected = this._state('connected')?.state;
+    const alarm = this._state('alarm')?.state === 'on';
+    const code = this._num('alarm_code');
+    const badge = alarm ? `<span class="bad">${esc(this._t('alarm'))}${code ? ` ${code}` : ''}</span>`
+      : code === 183 ? `<span>${esc(this._t('defrost'))}</span>`
+        : this._state('alarm') ? `<span class="good">${esc(this._t('no_alarm'))}</span>` : '';
+    const minutes = this._num('hw_time');
+    const today = days[days.length - 1];
+    const currency = this._config.currency || 'kr';
+    const addPower = this._num('add_heat_power');
+    return `<ha-card class="wide"><div class="head">
+        <span>${esc(activity ? this._t(activity) : status || '—')}${hz ? `, ${esc(this._fmt(hz))} Hz` : ''}</span>
+        <span class="muted">${connected ? esc(this._t(connected === 'on' ? 'connected' : 'disconnected')) : ''} ${badge}</span>
+      </div><div class="tiles">
+      ${this._tile(this._t('outdoor'), this._val('outdoor', 1, '°'), '', 'outdoor')}
+      ${this._tile(this._t('hot_water'), this._val('hw_top', 1, '°'), minutes === null ? '' : this._t('about_min', { n: this._fmt(minutes) }), 'hw_top')}
+      ${this._tile(this._t('power'), this._val('power', 2, ' kW'), addPower === null ? '' : this._t('add_heat', { v: `${this._fmt(addPower, 1)} kW` }), 'power')}
+      ${this._tile(this._t('cost_today'), today.cost === null ? '—' : `${this._fmt(today.cost)} ${currency}`, today.in === null ? '' : `${this._fmt(today.in, 1)} kWh`, 'price')}
+      ${this._tile(this._t('fan'), this._val('fan_speed', 0, ' %'), this._val('airflow', 0, ' m³/h'), 'fan_speed')}
+    </div></ha-card>`;
+  }
+
+  _renderFlow() {
+    const inT = this._num('exhaust_in');
+    const outT = this._num('exhaust_out');
+    const text = (x, y, value, cls = '', anchor = 'middle') =>
+      `<text x="${x}" y="${y}" class="${cls}" text-anchor="${anchor}">${esc(value)}</text>`;
+    return `<ha-card><div class="head">${esc(this._t('flow'))}</div>
+      <svg viewBox="0 0 300 250" role="img" aria-label="${esc(this._t('flow'))}">
+        <g class="box"><rect x="70" y="10" width="160" height="44" rx="8"/><rect x="100" y="94" width="100" height="96" rx="24"/><rect x="70" y="208" width="160" height="34" rx="8"/></g>
+        <path class="warm" d="M70 32H30V225H70"/><path class="cold" d="M230 225H270V32H230"/>
+        ${text(150, 28, `${this._t('compressor')} ${this._val('compressor_hz', 0, ' Hz')}`)}
+        ${text(150, 45, `${this._t('air')} ${this._val('exhaust_in', 1, '°')} → ${this._val('exhaust_out', 1, '°')}`, 'sub')}
+        ${inT === null || outT === null ? '' : text(150, 73, this._t('recovered', { v: `${this._fmt(inT - outT)}°` }), 'sub')}
+        ${text(150, 124, this._val('hw_top', 1, '°'))}
+        ${text(150, 145, this._t('hot_water').toLowerCase(), 'sub')}
+        ${text(150, 172, this._val('hw_charge', 1, '°'))}
+        ${text(150, 229, this._t('radiators'))}
+        ${text(38, 135, this._val('supply', 1, '°'), '', 'start')}${text(38, 152, this._t('supply_short'), 'sub', 'start')}
+        ${text(262, 135, this._val('return', 1, '°'), '', 'end')}${text(262, 152, this._t('return_short'), 'sub', 'end')}
+        ${text(38, 200, `${this._t('pump')} ${this._val('pump_speed', 0, ' %')}`, 'sub', 'start')}
+      </svg></ha-card>`;
+  }
+
+  _row(label, content) {
+    return `<div class="row"><span>${esc(label)}</span><span class="right">${content}</span></div>`;
+  }
+
+  _renderControls() {
+    const rows = [];
+    const offset = this._state('heating_offset');
+    if (offset) {
+      rows.push(this._row(this._t('offset'), `<button class="ctl" data-action="offset" data-key="heating_offset" data-value="-1" aria-label="${esc(this._t('lower'))}">−</button>
+        <b>${esc(this._fmt(this._offset ?? Number(offset.state)))}</b>
+        <button class="ctl" data-action="offset" data-key="heating_offset" data-value="1" aria-label="${esc(this._t('raise'))}">+</button>`));
+    }
+    const comfort = this._state('comfort_mode');
+    if (comfort) {
+      rows.push(this._row(this._t('hot_water'), (comfort.attributes.options || []).map((o) =>
+        `<button class="ctl${o === comfort.state ? ' active' : ''}" aria-pressed="${o === comfort.state}" data-action="select" data-key="comfort_mode" data-value="${esc(o)}">${esc(this._option(o))}</button>`).join('')));
+    }
+    const lux = this._state('temporary_lux');
+    if (lux) {
+      rows.push(this._row(this._t('extra_hw'), `<select data-key="temporary_lux" aria-label="${esc(this._t('extra_hw'))}">${(lux.attributes.options || []).map((o) =>
+        `<option value="${esc(o)}"${o === lux.state ? ' selected' : ''}>${esc(this._option(o))}</option>`).join('')}</select>`));
+    }
+    for (const [key, label] of [['ventilation', 'boost_vent'], ['smart_control', 'smart']]) {
+      const s = this._state(key);
+      if (!s) continue;
+      const on = s.state === 'on';
+      rows.push(this._row(this._t(label), `<button class="ctl${on ? ' active' : ''}" aria-pressed="${on}" data-action="toggle" data-key="${key}">${esc(this._t(on ? 'on' : 'off'))}</button>`));
+    }
+    const mode = this._state('op_mode')?.state;
+    const max = this._state('max_add')?.state;
+    if (mode || max) {
+      rows.push(`<div class="row muted"><span>${esc(this._t('op_line', { mode: mode ? this._option(mode) : '—', max: max ?? '—' }))}</span><span>${esc(this._t('readonly'))}</span></div>`);
+    }
+    return `<ha-card><div class="head">${esc(this._t('controls'))}</div>${rows.join('')}
+      ${this._error ? `<div class="bad" role="alert">${esc(this._error)}</div>` : ''}</ha-card>`;
+  }
+
+  /* Step chart of the last 24 h. `lines` are [series, css class]. */
+  _chart(lines, { threshold, shade, label }) {
+    const now = Date.now();
+    const t0 = now - 24 * HOUR;
+    const points = lines.map(([series]) => {
+      const before = valueAt(series, t0);
+      const inside = (series || []).filter(([t, v]) => t > t0 && num(v) !== null).map(([t, v]) => [t, Number(v)]);
+      return before === null ? inside : [[t0, before], ...inside];
+    });
+    const values = points.flat().map((p) => p[1]);
+    if (!values.length) return `<div class="muted empty">${esc(this._t('no_data'))}</div>`;
+    if (threshold !== undefined) values.push(threshold);
+    let min = Math.min(...values);
+    let max = Math.max(...values);
+    if (max - min < 2) { max += 1; min -= 1; }
+    const x = (t) => 60 + ((t - t0) / (24 * HOUR)) * 558;
+    const y = (v) => 8 + ((max - v) / (max - min)) * 104;
+    const paths = points.map((pts, i) => {
+      if (!pts.length) return '';
+      let d = `M${x(pts[0][0]).toFixed(1)} ${y(pts[0][1]).toFixed(1)}`;
+      for (const [t, v] of pts.slice(1)) d += `H${x(t).toFixed(1)}V${y(v).toFixed(1)}`;
+      return `<path class="${lines[i][1]}" d="${d}H618"/>`;
+    }).join('');
+    const bands = (shade || []).map(([a, b]) =>
+      `<rect class="shade" x="${x(Math.max(a, t0)).toFixed(1)}" y="4" width="${Math.max(1, x(b) - x(Math.max(a, t0))).toFixed(1)}" height="112"/>`).join('');
+    const limit = threshold === undefined ? '' : `<line class="limit" x1="60" x2="618" y1="${y(threshold)}" y2="${y(threshold)}"/>`;
+    return `<svg class="chart" viewBox="0 0 620 134" role="img" aria-label="${esc(label)}">${bands}${limit}
+      <text class="sub" x="0" y="14">${esc(this._fmt(max))}</text><text class="sub" x="0" y="112">${esc(this._fmt(min))}</text>
+      <text class="sub" x="60" y="130">−24 h</text><text class="sub" x="339" y="130" text-anchor="middle">−12 h</text>${paths}</svg>`;
+  }
+
+  _renderDegreeMinutes() {
+    const series = this._history[this._ids.degree_minutes];
+    const current = this._num('degree_minutes');
+    const earlier = valueAt(series, Date.now() - 3 * HOUR);
+    let trend = '';
+    if (current !== null && earlier !== null) {
+      const diff = Math.round(current - earlier);
+      trend = Math.abs(diff) < 10 ? `<span class="muted">${esc(this._t('steady'))}</span>`
+        : `<span class="${diff > 0 ? 'good' : 'warn'}">${esc(this._t(diff > 0 ? 'catching_up' : 'falling_behind', { d: `${diff > 0 ? '+' : ''}${this._fmt(diff)}` }))}</span>`;
+    }
+    return `<ha-card class="wide"><div class="head"><span>${esc(this._t('dm'))} <span class="big">${esc(this._val('degree_minutes'))}</span></span>${trend}</div>
+      ${this._chart([[series, 'dm']], { threshold: -700, label: this._t('dm') })}</ha-card>`;
+  }
+
+  _hotWaterPeriods() {
+    const series = this._history[this._ids.priority || this._ids.status] || [];
+    const periods = [];
+    series.forEach(([t, v], i) => {
+      if (String(v).toLowerCase().includes('water')) periods.push([t, series[i + 1]?.[0] ?? Date.now()]);
+    });
+    return periods.filter(([, end]) => end > Date.now() - 24 * HOUR);
+  }
+
+  _renderSupply() {
+    return `<ha-card class="wide"><div class="head"><span>${esc(this._t('supply'))}
+        <span class="big">${esc(this._val('supply', 1, '°'))}</span> <span class="muted">${esc(this._t('actual'))}</span>
+        <span class="big">${esc(this._val('supply_calc', 1, '°'))}</span> <span class="muted">${esc(this._t('calculated'))}</span></span>
+        <span class="muted">${esc(this._t('shaded'))}</span></div>
+      ${this._chart([[this._history[this._ids.supply], 'actual'], [this._history[this._ids.supply_calc], 'calc']],
+        { shade: this._hotWaterPeriods(), label: this._t('supply') })}</ha-card>`;
+  }
+
+  _renderEnergy(days) {
+    const today = days[days.length - 1];
+    const yesterday = days[days.length - 2];
+    const cop = (d) => (d.in && d.out !== null ? d.out / d.in : null);
+    const yearIn = this._num('year_in');
+    const yearOut = this._num('year_out');
+    const currency = this._config.currency || 'kr';
+    const addSub = [];
+    if (today.add !== null && today.in) addSub.push(this._t('of_el', { p: this._fmt((today.add / today.in) * 100) }));
+    if (today.addCost !== null) addSub.push(`${this._fmt(today.addCost)} ${currency}`);
+
+    const maxIn = Math.max(0.1, ...days.map((d) => d.in ?? 0));
+    const maxCop = Math.max(1, ...days.map((d) => cop(d) ?? 0));
+    const bars = days.map((d, i) => {
+      const x = 12 + i * 41;
+      const total = ((d.in ?? 0) / maxIn) * 76;
+      const add = Math.min(total, ((d.add ?? 0) / maxIn) * 76);
+      const day = new Date(d.start).toLocaleDateString(langOf(this._hass), { weekday: 'short' });
+      return `<rect class="el" x="${x}" y="${90 - total + add}" width="26" height="${total - add}"/>
+        <rect class="add" x="${x}" y="${90 - total}" width="26" height="${add}"/>
+        <text class="sub" x="${x + 13}" y="106" text-anchor="middle">${esc(day)}</text>`;
+    }).join('');
+    const dots = days.map((d, i) => (cop(d) === null ? null : [25 + i * 41, 90 - (cop(d) / maxCop) * 80])).filter(Boolean);
+    const line = dots.length ? `<path class="cop" d="M${dots.map((p) => p.join(' ')).join('L')}"/>
+      ${dots.map(([x, y]) => `<circle class="copdot" cx="${x}" cy="${y}" r="3"/>`).join('')}` : '';
+
+    return `<ha-card><div class="head"><span>${esc(this._t('energy'))}</span><span class="muted">${esc(this._t('days'))}</span></div>
+      <div class="tiles">
+        ${this._tile(this._t('cop_yesterday'), this._fmt(cop(yesterday), 1), yearIn && yearOut !== null ? this._t('cop_year', { v: this._fmt(yearOut / yearIn, 1) }) : '', 'year_out')}
+        ${this._tile(this._t('add_today'), today.add === null ? '—' : `${this._fmt(today.add, 1)} kWh`, addSub.join(', '), 'add_heat')}
+      </div>
+      <svg viewBox="0 0 300 110" role="img" aria-label="${esc(this._t('energy'))}">${bars}${line}</svg>
+      <div class="muted">${esc(this._t('legend'))}</div></ha-card>`;
+  }
+
+  _renderHealth() {
+    const rows = [];
+    const filter = this._num('filter');
+    if (filter !== null) {
+      const limit = num(this._config.filter_limit);
+      const now = Date.now();
+      const samples = [];
+      for (let h = 0; h < 7 * 24; h += 6) {
+        const v = valueAt(this._history[this._ids.filter], now - h * HOUR);
+        if (v !== null) samples.push(v);
+      }
+      const avg = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : null;
+      const warn = limit !== null && filter >= limit;
+      const status = limit === null ? '' : `${this._t(warn ? 'filter_check' : 'ok')}, `;
+      rows.push(this._row(this._t('filter'), `<span class="stack"><span class="${warn ? 'bad' : ''}">${esc(status + this._fmt(filter, 1))} %</span>
+        <span class="muted">${avg === null ? '' : esc(this._t('avg7', { v: `${this._fmt(avg, 1)} %` }))}</span></span>`));
+    }
+    const starts = this._num('starts');
+    if (starts !== null) {
+      const atMidnight = valueAt(this._history[this._ids.starts], startOfDay(Date.now()));
+      const hours = this._num('oper_time');
+      rows.push(this._row(this._t('starts'), `<span class="stack"><span>${esc(atMidnight === null ? this._fmt(starts) : this._t('today', { n: this._fmt(starts - atMidnight) }))}</span>
+        <span class="muted">${hours !== null && starts ? esc(this._t('per_start', { h: this._fmt(hours / starts, 1) })) : ''}</span></span>`));
+    }
+    const code = this._num('alarm_code');
+    if (code !== null) rows.push(this._row(this._t('alarm_code'), esc(code === 183 ? `183 (${this._t('defrost')})` : String(code))));
+    if (this._num('oper_time') !== null) rows.push(this._row(this._t('oper_time'), esc(this._val('oper_time', 0, ' h'))));
+    const fw = this._state('firmware');
+    if (fw) rows.push(this._row(this._t('firmware'), esc(this._t(fw.state === 'on' ? 'update' : 'current'))));
+    return `<ha-card><div class="head">${esc(this._t('health'))}</div>${rows.join('')}</ha-card>`;
+  }
+}
+
+const STYLE = `
+  :host { display:block; container-type:inline-size; }
+  .grid { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ha-view-sections-row-gap,8px); max-width:1200px; margin:0 auto; }
+  @container (min-width:680px) { .grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  ha-card { padding:12px 16px; min-width:0; }
+  .wide { grid-column:1 / -1; }
+  .head { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:baseline; font-weight:500; margin-bottom:8px; }
+  .muted { color:var(--secondary-text-color); font-size:12px; font-weight:400; }
+  .big { font-size:22px; font-weight:500; line-height:1.3; }
+  .good { color:var(--success-color); } .warn { color:var(--warning-color); } .bad { color:var(--error-color); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; }
+  button, select { font:inherit; color:var(--primary-text-color); background:none; cursor:pointer; }
+  .tile { display:flex; flex-direction:column; align-items:flex-start; text-align:left; border:0; padding:0; min-height:44px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:48px; border-top:1px solid var(--divider-color); }
+  .right { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:6px; }
+  .stack { display:flex; flex-direction:column; align-items:flex-end; }
+  .ctl, select { min-width:44px; min-height:44px; border:1px solid var(--divider-color); border-radius:8px; padding:0 10px; }
+  select { background:var(--card-background-color); }
+  .ctl.active { border-color:var(--primary-color); color:var(--primary-color); font-weight:500; }
+  svg { width:100%; display:block; }
+  svg text { fill:var(--primary-text-color); font-size:12px; }
+  svg text.sub { fill:var(--secondary-text-color); font-size:11px; }
+  .box rect { fill:none; stroke:var(--divider-color); stroke-width:1.5; }
+  .warm, .cold, .dm, .actual, .calc, .cop { fill:none; stroke-width:2; }
+  .warm { stroke:var(--error-color); }
+  .cold, .actual { stroke:var(--info-color); }
+  .dm { stroke:var(--primary-color); }
+  .calc { stroke:var(--warning-color); stroke-dasharray:5 3; }
+  .limit { stroke:var(--error-color); stroke-dasharray:4 3; }
+  .shade { fill:var(--secondary-text-color); fill-opacity:.15; }
+  .el { fill:var(--info-color); } .add { fill:var(--warning-color); }
+  .cop { stroke:var(--success-color); } .copdot { fill:var(--success-color); }
+  .empty { padding:24px 0; text-align:center; }
+  @container (max-width:560px) { svg.chart text.sub { font-size:19px; } }
+`;
+
+class NibeHeatpumpCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._update();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._update();
+  }
+
+  _update() {
+    if (!this._hass || !this._config) return;
+    const lang = langOf(this._hass);
+    if (!this._form) {
+      this._form = document.createElement('ha-form');
+      this._form.addEventListener('value-changed', (ev) => {
+        ev.stopPropagation();
+        const config = { ...this._config, ...ev.detail.value };
+        for (const [k, v] of Object.entries(config)) if (v === '' || v === undefined) delete config[k];
+        this._config = config;
+        this.dispatchEvent(new CustomEvent('config-changed', { bubbles: true, composed: true, detail: { config } }));
+      });
+      this.appendChild(this._form);
+    }
+    const labels = { prefix: 'ed_prefix', price_entity: 'ed_price', price_addon: 'ed_addon', currency: 'ed_currency', filter_limit: 'ed_filter' };
+    this._form.computeLabel = (s) => (labels[s.name] ? tr(lang, labels[s.name]) : s.name);
+    this._form.hass = this._hass;
+    this._form.data = this._config;
+    if (!this._schema) {
+      this._schema = [
+        { name: 'prefix', selector: { text: {} } },
+        { name: 'price_entity', selector: { entity: { domain: 'sensor' } } },
+        { name: 'price_addon', selector: { number: { mode: 'box', step: 0.01 } } },
+        { name: 'currency', selector: { text: {} } },
+        { name: 'filter_limit', selector: { number: { mode: 'box', step: 0.5 } } },
+        {
+          type: 'expandable', name: 'entities', title: tr(lang, 'ed_entities'),
+          schema: Object.entries(ENTITIES).map(([name, [domain]]) => ({ name, selector: { entity: { domain } } })),
+        },
+      ];
+      this._form.schema = this._schema;
+    }
+  }
+}
+
+customElements.define('nibe-heatpump-card', NibeHeatpumpCard);
+customElements.define('nibe-heatpump-card-editor', NibeHeatpumpCardEditor);
+
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: 'nibe-heatpump-card',
+  name: 'Nibe Heat Pump Card',
+  description: 'Status, controls, graphs, energy cost and health for a Nibe heat pump (myUplink).',
+});
+
+console.info(`%c NIBE-HEATPUMP-CARD %c ${CARD_VERSION} `, 'font-weight:bold', '');

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>nibe-heatpump-card tests</title></head>
+<body>
+<pre id="out">running</pre>
+<div id="stage"></div>
+<script src="mock-hass.js"></script>
+<script src="../nibe-heatpump-card.js"></script>
+<script>
+const results = [];
+const check = (name, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name}`);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  const hass = mockHass();
+  const card = document.createElement('nibe-heatpump-card');
+  card.setConfig({ price_entity: 'sensor.test_price', filter_limit: 10 });
+  document.getElementById('stage').appendChild(card);
+  card.hass = hass;
+  await wait(50);
+  const root = card.shadowRoot;
+  const text = () => root.textContent.replace(/\s+/g, ' ');
+  const click = (sel) => root.querySelector(sel).click();
+
+  check('prefix detected', card._ids.degree_minutes === `sensor.${P}_degree_minutes`);
+  check('area-prefixed entity found', card._ids.power === `sensor.${T}_el_current_power_consumption`);
+  check('hourly sensors classified', card._ids.el_in.length === 1 && card._ids.el_out.length === 1 && card._ids.el_add.length === 1);
+  check('status in Swedish', text().includes('Värmer huset, 89 Hz'));
+  const days = card._energyDays();
+  const y = days[days.length - 2];
+  check('yesterday has 24 h of energy and cost', y.in > 30 && y.in < 45 && y.cost > 20 && y.out / y.in > 2.5);
+  check('degree minute trend', /Hämtar in, \+(9\d|10\d)/.test(text()));
+  check('charts drawn', root.querySelectorAll('path.dm, path.actual, path.calc, path.cop').length === 4);
+  check('hot water shaded', root.querySelectorAll('rect.shade').length > 0);
+  check('filter OK below limit', text().includes('OK, −4,5 %'));
+  check('no undefined or NaN', !/undefined|NaN|\[object/.test(root.innerHTML));
+  check('touch targets', [...root.querySelectorAll('.ctl, select')].every((e) => e.getBoundingClientRect().height >= 44));
+
+  click('[data-value="1"][data-action="offset"]');
+  click('[data-value="1"][data-action="offset"]');
+  await wait(1100);
+  check('offset presses become one call', hass.calls.length === 1 && hass.calls[0].data.value === 2);
+  click('[data-action="select"][data-value="Normal"]');
+  click('[data-action="toggle"][data-key="ventilation"]');
+  check('select and switch services', hass.calls[1].service === 'select_option' && hass.calls[2].service === 'toggle');
+
+  hass.states[`sensor.${P}_status`].state = '<img src=x>';
+  hass.states[`sensor.${P}_status`].last_updated = '2';
+  delete hass.states[`sensor.${T}_priority`];
+  card.hass = { ...hass };
+  check('state text is escaped', !root.querySelector('img'));
+  hass.states[`sensor.${P}_degree_minutes`].state = 'unavailable';
+  card.hass = { ...hass, states: { ...hass.states, x: undefined } };
+  check('unavailable shows dash', text().includes('Gradminuter —'));
+
+  const empty = document.createElement('nibe-heatpump-card');
+  empty.setConfig({});
+  empty.hass = { states: {}, language: 'en' };
+  check('missing pump gives a message', empty.shadowRoot.textContent.includes('No Nibe entities'));
+
+  customElements.define('ha-form', class extends HTMLElement {});
+  const editor = document.createElement('nibe-heatpump-card-editor');
+  editor.setConfig({ type: 'custom:nibe-heatpump-card', currency: 'kr' });
+  editor.hass = hass;
+  let emitted;
+  editor.addEventListener('config-changed', (e) => { emitted = e.detail.config; });
+  editor.querySelector('ha-form').dispatchEvent(new CustomEvent('value-changed', { detail: { value: { price_addon: 0.8 } } }));
+  check('editor keeps type', emitted?.type === 'custom:nibe-heatpump-card' && emitted.price_addon === 0.8);
+
+  const failed = results.filter((r) => r.startsWith('FAIL')).length;
+  document.getElementById('out').textContent = `${failed ? `${failed} FAILED` : 'ALL PASSED'}\n${results.join('\n')}`;
+})().catch((e) => { document.getElementById('out').textContent = `ERROR ${e.stack}`; });
+</script>
+</body>
+</html>

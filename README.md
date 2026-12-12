@@ -24,11 +24,19 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 
 ## Installation
 
+HACS (custom repository):
+
+1. HACS → three dots → Custom repositories.
+2. Add `https://github.com/johro897/nibe-heatpump-card` with type **Dashboard**.
+3. Install **Nibe Heat Pump Card**. For a beta, turn on beta versions for the repository and pick it under Redownload.
+
+If you installed the file by hand before, remove the `/local/nibe-heatpump-card.js` resource first, otherwise two copies are loaded.
+
 Manual:
 
 1. Copy `nibe-heatpump-card.js` to `config/www/`.
 2. Add the resource `/local/nibe-heatpump-card.js` as a JavaScript module under Settings → Dashboards → Resources.
-3. Add the card to a view. A panel view gives it the full width:
+3. Add the card to a view. A panel view gives it the full width (this step applies to HACS too):
 
 ```yaml
 title: Värmepump

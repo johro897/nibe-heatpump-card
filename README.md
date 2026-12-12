@@ -80,30 +80,11 @@ cards:
 
 ## Changelog
 
-### 0.1.6
-- Summary line, monthly cost and COP compared with normal.
-
-### 0.1.5
-- The yearly COP is labelled as the pump's own figure.
-
-### 0.1.4
-- The additive heater is added to electricity, cost and COP.
-- COP vs. outdoor temperature uses the current hour sensors.
-- Defrosting is shown, with a count of defrosts today.
-- Extra hot water options are translated.
-
-### 0.1.3
-- COP vs. outdoor temperature works when some hourly sensors have no statistics.
-- The filter warning uses a 24 h average.
-
-### 0.1.2
-- Period selection, outdoor temperature and hot water graph.
-- COP vs. outdoor temperature, value axes on the energy chart, smoothed curves.
-
-### 0.1.1
-- Full-page layout and a layout option.
-- Calculated supply temperature in the schematic, clickable values.
-- Values on hover in the graphs.
-
-### 0.1.0
-- First version.
+### 0.2.0
+First release.
+- Status summary, flow schematic with clickable values, and controls.
+- Graphs for 6 h, 24 h or 7 days: degree minutes with outdoor temperature, supply line, hot water.
+- Electricity, additive heater share, COP and cost for 7 days and by month.
+- COP against outdoor temperature, compared with what is normal.
+- Pump health: filter, compressor starts, defrosts, alarm code.
+- English and Swedish, visual editor, selectable layout.

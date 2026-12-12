@@ -14,7 +14,7 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 - Status: current activity, compressor frequency, alarms, connection, outdoor and hot water temperature, power, cost today, fan
 - Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
 - Controls: heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control
-- Smoothed graphs for 6 h, 24 h or 7 days: degree minutes with trend and outdoor temperature, supply line actual vs. calculated, hot water tank (BT7/BT6)
+- Smoothed graphs for 6 h, 24 h or 7 days: degree minutes with trend and outdoor temperature, supply line actual vs. calculated, hot water tank (BT7/BT6), with hot water and defrost periods shaded
 - COP against outdoor temperature, one dot per day, from long-term statistics (up to 180 days)
 - Energy (7 days): electricity, additive heater share, COP and cost
 - Health: filter watch based on air flow, compressor starts, alarm code (183 shown as defrost), operating time, firmware
@@ -79,6 +79,9 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.2.1
+- Defrosting is shaded in the degree minute and supply line graphs (6 h and 24 h), with a button to turn it off.
 
 ### 0.2.0
 First release.

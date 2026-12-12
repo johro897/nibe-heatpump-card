@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.1.2';
+const CARD_VERSION = '0.1.3';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
@@ -66,7 +66,7 @@ const TRANSLATIONS = {
     supply: 'Supply line', actual: 'actual', calculated: 'calculated', shaded: 'shaded = hot water',
     energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'year {v}',
     add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
-    health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}',
+    health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}', now: 'now {v}',
     starts: 'Compressor starts', today: '{n} today', per_start: 'average {h} h per start',
     alarm_code: 'Alarm code', oper_time: 'Operating time', firmware: 'Firmware', current: 'Up to date', update: 'Update available',
     no_data: 'No data', not_found: 'No Nibe entities found. Set the entity prefix in the card editor.',
@@ -87,7 +87,7 @@ const TRANSLATIONS = {
     supply: 'Framledning', actual: 'faktisk', calculated: 'beräknad', shaded: 'skuggat = varmvatten',
     energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'året {v}',
     add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
-    health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}',
+    health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}', now: 'nu {v}',
     starts: 'Kompressorstarter', today: '{n} i dag', per_start: 'snitt {h} h per start',
     alarm_code: 'Larmkod', oper_time: 'Drifttid', firmware: 'Programvara', current: 'Aktuell', update: 'Uppdatering finns',
     no_data: 'Data saknas', not_found: 'Hittar inga Nibe-entiteter. Ange entitetsprefix i kortets editor.',
@@ -389,7 +389,8 @@ class NibeHeatpumpCard extends HTMLElement {
         }
       }
     }
-    const expected = ids.el_in.length + ids.el_out.length;
+    // Sensors for unused functions (pool, cooling) may have no statistics at all.
+    const expected = [...ids.el_in, ...ids.el_out].filter((id) => this._statistics[id]?.length).length;
     return Object.entries(byDay)
       .filter(([, d]) => d.temp !== null && d.n === expected && d.in > 1)
       .map(([start, d]) => ({ start: Number(start), temp: d.temp, cop: d.out / d.in }));
@@ -872,10 +873,17 @@ class NibeHeatpumpCard extends HTMLElement {
         if (v !== null) samples.push(v);
       }
       const avg = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : null;
-      const warn = limit !== null && filter >= limit;
+      const recent = [];
+      for (let h = 0; h < 24; h++) {
+        const v = valueAt(this._history[this._ids.filter], now - h * HOUR);
+        if (v !== null) recent.push(v);
+      }
+      // The momentary value jumps with the air flow, so the warning uses 24 h.
+      const day = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : filter;
+      const warn = limit !== null && day >= limit;
       const status = limit === null ? '' : `${this._t(warn ? 'filter_check' : 'ok')}, `;
-      rows.push(this._row(this._t('filter'), `<span class="stack"><span class="${warn ? 'bad' : ''}">${esc(status + this._fmt(filter, 1))} %</span>
-        <span class="muted">${avg === null ? '' : esc(this._t('avg7', { v: `${this._fmt(avg, 1)} %` }))}</span></span>`, 'filter'));
+      rows.push(this._row(this._t('filter'), `<span class="stack"><span class="${warn ? 'bad' : ''}">${esc(status + this._fmt(day, 1))} %</span>
+        <span class="muted">${esc([this._t('now', { v: `${this._fmt(filter, 1)} %` }), avg === null ? '' : this._t('avg7', { v: `${this._fmt(avg, 1)} %` })].filter(Boolean).join(', '))}</span></span>`, 'filter'));
     }
     const starts = this._num('starts');
     if (starts !== null) {

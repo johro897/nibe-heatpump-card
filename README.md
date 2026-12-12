@@ -44,7 +44,7 @@ cards:
 | `price_entity` | – | Electricity price per kWh. Without it no cost is shown. Units starting with `öre` are converted. |
 | `price_addon` | `0` | Grid fee and tax added per kWh, in the main currency unit. |
 | `currency` | `kr` | Text after costs. |
-| `filter_limit` | – | Warn when "decrease from reference value" reaches this percentage. |
+| `filter_limit` | – | Warn when the 24 h average of "decrease from reference value" reaches this percentage. |
 | `entities` | – | Override single entities, for example `entities: { supply: sensor.my_supply }`. |
 
 ## Notes
@@ -63,6 +63,10 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.1.3
+- COP vs. outdoor temperature works when some hourly sensors have no statistics.
+- The filter warning uses a 24 h average.
 
 ### 0.1.2
 - Period selection, outdoor temperature and hot water graph.

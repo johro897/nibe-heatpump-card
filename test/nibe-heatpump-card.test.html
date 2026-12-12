@@ -58,6 +58,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check(`period ${h} h drawn`, root.querySelectorAll('.chart path').length === 6 && root.querySelector('.xaxis').textContent.includes(h === 168 ? '−7 d' : `−${h} h`));
   }
   check('period buttons are 44 px', [...root.querySelectorAll('.periods .ctl')].every((e) => e.getBoundingClientRect().height >= 44));
+  hass.states[`sensor.${T}_el_energy_used_pool_past_hour`] = { state: '0', attributes: {}, last_updated: '1' };
+  card._ids = card._resolve();
+  check('COP survives a sensor without statistics', card._ids.el_in.length === 2 && card._copPoints().length === 40);
+  delete hass.states[`sensor.${T}_el_energy_used_pool_past_hour`];
+  card._ids = card._resolve();
+  hass.states[`sensor.${P}_decrease_from_reference_value`] = { state: '25', attributes: {}, last_updated: '9' };
+  card.hass = { ...hass };
+  check('one filter spike does not warn', !root.querySelector('.health .bad'));
   const columns = () => getComputedStyle(root.querySelector('.grid')).gridTemplateColumns.split(' ').length;
   for (const [width, layout, expected] of [[1600, 'auto', 3], [900, 'auto', 2], [400, 'auto', 1], [1000, 'wide', 3], [1600, 'standard', 2], [900, 'column', 1]]) {
     card.style.width = `${width}px`;

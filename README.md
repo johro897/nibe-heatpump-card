@@ -8,19 +8,27 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 
 ## Features
 
+**At a glance**
 - A summary line that says everything is fine, or what to look at
-- Cost this month and last month, with the additive heater share
-- Yesterday's COP compared with what is normal at that outdoor temperature
-- Status: current activity, compressor frequency, alarms, connection, outdoor and hot water temperature, power, cost today, fan
+- Current activity (including defrosting), alarms, connection, outdoor and hot water temperature, power, cost today, fan
 - Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
-- Controls: heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control
-- Smoothed graphs for 6 h, 24 h or 7 days: degree minutes with trend and outdoor temperature, supply line actual vs. calculated, hot water tank (BT7/BT6)
-- COP against outdoor temperature, one dot per day, from long-term statistics (up to 180 days)
-- Energy (7 days): electricity, additive heater share, COP and cost
-- Health: filter watch based on air flow, compressor starts, alarm code (183 shown as defrost), operating time, firmware
-- Values in the graphs on hover or touch, and tap any value for more info
-- Full-page layout for a panel view, selectable in the editor
-- English and Swedish, visual editor, follows your theme
+
+**Controls**
+- Heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control
+
+**Graphs** (6 h, 24 h or 7 days)
+- Degree minutes with trend and outdoor temperature
+- Supply line, actual vs. calculated
+- Hot water tank (BT7/BT6)
+- Hot water periods are shaded. Defrosting is shaded in the first two graphs for 6 h and 24 h, and can be turned off.
+- Values on hover or touch
+
+**Energy and health**
+- Electricity, additive heater share, COP and cost for 7 days, plus this month and last month
+- COP against outdoor temperature, one dot per day (up to 180 days), and yesterday compared with normal
+- Filter watch based on air flow, compressor starts, defrosts today, alarm code, operating time, firmware
+
+Tap any value for more info. English and Swedish, visual editor, selectable layout, follows your theme.
 
 ## Installation
 
@@ -63,6 +71,7 @@ cards:
 
 - Electricity is the "used" sensors **plus** the additive heater sensors.
 - The 7 day energy, COP and cost come from the pump's `*_past_hour` sensors and the recorder history. COP vs. outdoor temperature uses long-term statistics of the `*_current_hour` sensors. Days older than your recorder retention are empty, and only completed hours are counted.
+- The defrost button is not remembered; shading is on again after a reload.
 - A 7 day graph needs at least 7 days of recorder history.
 - COP vs. outdoor temperature also needs long-term statistics on the outdoor sensor.
 - Curves are averaged for readability; the hover shows the recorded value.
@@ -79,6 +88,9 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.2.1
+- Defrosting is shaded in the degree minute and supply line graphs (6 h and 24 h), with a button to turn it off.
 
 ### 0.2.0
 First release.

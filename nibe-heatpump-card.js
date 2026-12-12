@@ -3,13 +3,19 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.1.5';
+const CARD_VERSION = '0.1.6';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
 /* hours shown: number of points the curve is averaged into */
 const PERIODS = { 6: 72, 24: 96, 168: 168 };
 const COP_DAYS = 180;
+const MONTH_TTL = 30 * 60e3;
+/* Yesterday's COP is compared with other days this close in temperature. */
+const NORMAL_SPAN = 2.5;
+const NORMAL_MIN_DAYS = 5;
+const NORMAL_LIMIT = -0.15;
+const HOT_WATER_LOW = 40;
 
 /* key: [domain, ...object id suffixes after the pump prefix] */
 const ENTITIES = {
@@ -66,6 +72,10 @@ const TRANSLATIONS = {
     supply: 'Supply line', actual: 'actual', calculated: 'calculated', shaded: 'shaded = hot water',
     energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'Nibe: 1 year {v}',
     add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
+    all_good: 'Everything looks fine', warn_offline: 'The pump is not reporting, values may be old', warn_alarm: 'The pump has an alarm', warn_code: 'Alarm code {v}',
+    warn_filter: 'Check the air filter', warn_hw: 'Little hot water ({v})', warn_cop: 'Yesterday\'s COP was {p} % below normal', warn_fw: 'New firmware available',
+    normal_line: 'Yesterday {v}, normal at {t} is {n}', this_month: 'This month', last_month: 'Last month', from_day: 'from {v}', add_share: 'additive {p} %', no_price: 'price missing for part',
+    ed_price_stats: 'Price sensor with long-term statistics (if not the one above)',
     health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}', now: 'now {v}',
     starts: 'Compressor starts', defrosts: 'Defrosts today', today: '{n} today', per_start: 'average {h} h per start',
     alarm_code: 'Alarm code', oper_time: 'Operating time', firmware: 'Firmware', current: 'Up to date', update: 'Update available',
@@ -87,6 +97,10 @@ const TRANSLATIONS = {
     supply: 'Framledning', actual: 'faktisk', calculated: 'beräknad', shaded: 'skuggat = varmvatten',
     energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'Nibe: 1 år {v}',
     add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
+    all_good: 'Allt ser bra ut', warn_offline: 'Pumpen rapporterar inte, värdena kan vara gamla', warn_alarm: 'Pumpen larmar', warn_code: 'Larmkod {v}',
+    warn_filter: 'Kontrollera luftfiltret', warn_hw: 'Lite varmvatten ({v})', warn_cop: 'Värmefaktorn i går var {p} % under det normala', warn_fw: 'Ny programvara finns',
+    normal_line: 'I går {v}, normalt vid {t} är {n}', this_month: 'Denna månad', last_month: 'Förra månaden', from_day: 'från {v}', add_share: 'tillsats {p} %', no_price: 'pris saknas för en del',
+    ed_price_stats: 'Prissensor med långtidsstatistik (om inte samma som ovan)',
     health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}', now: 'nu {v}',
     starts: 'Kompressorstarter', defrosts: 'Avfrostningar i dag', today: '{n} i dag', per_start: 'snitt {h} h per start',
     alarm_code: 'Larmkod', oper_time: 'Drifttid', firmware: 'Programvara', current: 'Aktuell', update: 'Uppdatering finns',
@@ -192,6 +206,8 @@ class NibeHeatpumpCard extends HTMLElement {
     this.attachShadow({ mode: 'open' });
     this._history = {};
     this._statistics = {};
+    this._month = {};
+    this._monthAt = 0;
     this._period = 24;
     this._fetchedAt = 0;
     this.shadowRoot.addEventListener('click', (ev) => this._onClick(ev));
@@ -215,6 +231,8 @@ class NibeHeatpumpCard extends HTMLElement {
     this._key = null;
     this._history = {};
     this._fetchedAt = 0;
+    this._monthAt = 0;
+    this._month = {};
     if (this._hass) this.hass = this._hass;
   }
 
@@ -338,6 +356,7 @@ class NibeHeatpumpCard extends HTMLElement {
     const long = [...ids.el_in, ...ids.el_out, ...ids.el_add, ids.price, ids.filter].filter(Boolean);
     const period = this._period;
     this._fetchStatistics();
+    this._fetchMonth();
     try {
       const [day, week] = await Promise.all([
         this._history_query(short, Math.min(now - period * HOUR, startOfDay(now))),
@@ -370,6 +389,119 @@ class NibeHeatpumpCard extends HTMLElement {
     } catch (err) {
       console.warn('nibe-heatpump-card: statistics request failed', err);
     }
+  }
+
+  /* Hourly statistics for the previous and the current month. */
+  async _fetchMonth() {
+    if (Date.now() - this._monthAt < MONTH_TTL) return;
+    const sensors = this._copSensors();
+    const energy = [...sensors.used, ...sensors.add];
+    if (!energy.length) return;
+    this._monthAt = Date.now();
+    const price = this._config.price_statistics_entity || this._ids.price;
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setMonth(start.getMonth() - 1, 1);
+    try {
+      this._month = await this._hass.callWS({
+        type: 'recorder/statistics_during_period',
+        start_time: start.toISOString(),
+        end_time: new Date().toISOString(),
+        statistic_ids: [...energy, price].filter(Boolean),
+        period: 'hour',
+        types: ['mean', 'change'],
+      }) || {};
+      this._render();
+    } catch (err) {
+      this._monthAt = 0;
+      console.warn('nibe-heatpump-card: monthly statistics request failed', err);
+    }
+  }
+
+  /* [previous, current] month as {start, first, kwh, add, cost, priced}, or null without data. */
+  _months() {
+    const sensors = this._copSensors();
+    const priceId = this._config.price_statistics_entity || this._ids.price;
+    const priceUnit = this._hass.states[priceId]?.attributes?.unit_of_measurement || '';
+    const priceScale = /^(öre|ore|c|¢)/i.test(priceUnit) ? 0.01 : 1;
+    const addon = num(this._config.price_addon) ?? 0;
+    const price = new Map((this._month[priceId] || []).map((r) => [new Date(r.start).getTime(), num(r.mean)]));
+    const current = new Date();
+    current.setHours(0, 0, 0, 0);
+    current.setDate(1);
+    const previous = new Date(current);
+    previous.setMonth(previous.getMonth() - 1);
+    const months = [previous, current].map((d) => ({ start: d.getTime(), first: null, kwh: 0, add: 0, cost: 0, priced: 0 }));
+    for (const [list, isAdd] of [[sensors.used, false], [sensors.add, true]]) {
+      for (const id of list) {
+        const unit = this._hass.states[id]?.attributes?.unit_of_measurement;
+        const scale = unit === 'Wh' ? 0.001 : unit === 'MWh' ? 1000 : 1;
+        for (const row of this._month[id] || []) {
+          const change = num(row.change);
+          if (change === null) continue;
+          const t = new Date(row.start).getTime();
+          const month = t >= months[1].start ? months[1] : t >= months[0].start ? months[0] : null;
+          if (!month) continue;
+          const kwh = change * scale;
+          month.first = month.first === null ? t : Math.min(month.first, t);
+          month.kwh += kwh;
+          if (isAdd) month.add += kwh;
+          const hourPrice = price.get(t);
+          if (hourPrice !== undefined && hourPrice !== null) {
+            month.cost += kwh * (hourPrice * priceScale + addon);
+            month.priced += kwh;
+          }
+        }
+      }
+    }
+    return months.map((m) => (m.first === null ? null : m));
+  }
+
+  /* Yesterday's COP against the usual value at that outdoor temperature. */
+  _copNormal() {
+    const points = this._copPoints();
+    const day = points.find((p) => p.start === startOfDay(Date.now(), 1));
+    if (!day) return null;
+    const similar = points.filter((p) => p !== day && Math.abs(p.temp - day.temp) <= NORMAL_SPAN).map((p) => p.cop).sort((a, b) => a - b);
+    if (similar.length < NORMAL_MIN_DAYS) return null;
+    const mid = similar.length >> 1;
+    const normal = similar.length % 2 ? similar[mid] : (similar[mid - 1] + similar[mid]) / 2;
+    return { day, normal, diff: day.cop / normal - 1 };
+  }
+
+  /* Filter value, its 7 day samples and whether the 24 h average is over the limit. */
+  _filterState() {
+    const value = this._num('filter');
+    if (value === null) return null;
+    const limit = num(this._config.filter_limit);
+    const now = Date.now();
+    const average = (hours, step) => {
+      const list = [];
+      for (let h = 0; h < hours; h += step) {
+        const v = valueAt(this._history[this._ids.filter], now - h * HOUR);
+        if (v !== null) list.push(v);
+      }
+      return list.length ? list.reduce((a, b) => a + b, 0) / list.length : null;
+    };
+    // The momentary value jumps with the air flow, so the warning uses 24 h.
+    const day = average(24, 1) ?? value;
+    return { value, limit, day, week: average(7 * 24, 6), warn: limit !== null && day >= limit };
+  }
+
+  /* What the owner should look at, as [text, entity key]. */
+  _warnings() {
+    const list = [];
+    if (this._state('connected')?.state === 'off' || !this._state('status')) list.push([this._t('warn_offline'), 'connected']);
+    const code = this._num('alarm_code');
+    if (this._state('alarm')?.state === 'on') list.push([this._t('warn_alarm'), 'alarm']);
+    else if (code && code !== 183) list.push([this._t('warn_code', { v: code }), 'alarm_code']);
+    if (this._filterState()?.warn) list.push([this._t('warn_filter'), 'filter']);
+    const top = this._num('hw_top');
+    if (top !== null && top < HOT_WATER_LOW) list.push([this._t('warn_hw', { v: `${this._fmt(top, 1)}°` }), 'hw_top']);
+    const cop = this._copNormal();
+    if (cop && cop.diff <= NORMAL_LIMIT) list.push([this._t('warn_cop', { p: this._fmt(-cop.diff * 100) }), 'outdoor']);
+    if (this._state('firmware')?.state === 'on') list.push([this._t('warn_fw'), 'firmware']);
+    return list;
   }
 
   /*
@@ -571,6 +703,12 @@ class NibeHeatpumpCard extends HTMLElement {
       <span class="big">${esc(value)}</span><span class="muted">${esc(sub)}</span></button>`;
   }
 
+  _renderSummary() {
+    const warnings = this._warnings();
+    if (!warnings.length) return `<div class="summary good">✓ ${esc(this._t('all_good'))}</div>`;
+    return `<div class="summary">${warnings.map(([text, key]) => `<button class="ctl alert" data-action="info" data-key="${key}">! ${esc(text)}</button>`).join('')}</div>`;
+  }
+
   _renderStatus(days) {
     const raw = this._state('status')?.state || '';
     // While defrosting the priority reads "Off", so the status wins.
@@ -593,7 +731,7 @@ class NibeHeatpumpCard extends HTMLElement {
     return `<ha-card class="wide status"><div class="head">
         <span>${esc(activity ? this._t(activity) : status || '—')}${hz ? `, ${esc(this._fmt(hz))} Hz` : ''}</span>
         <span class="muted">${connected ? esc(this._t(connected === 'on' ? 'connected' : 'disconnected')) : ''} ${badge}</span>
-      </div><div class="tiles">
+      </div>${this._renderSummary()}<div class="tiles">
       ${this._tile(this._t('outdoor'), this._val('outdoor', 1, '°'), '', 'outdoor')}
       ${this._tile(this._t('hot_water'), this._val('hw_top', 1, '°'), minutes === null ? '' : this._t('about_min', { n: this._fmt(minutes) }), 'hw_top')}
       ${this._tile(this._t('power'), this._val('power', 2, ' kW'), addPower === null ? '' : this._t('add_heat', { v: `${this._fmt(addPower, 1)} kW` }), 'power')}
@@ -635,6 +773,22 @@ class NibeHeatpumpCard extends HTMLElement {
       </svg></ha-card>`;
   }
 
+  _renderMonths() {
+    const currency = this._config.currency || 'kr';
+    const locale = langOf(this._hass) === 'sv' ? 'sv-SE' : 'en-GB';
+    const [previous, current] = this._months();
+    return [[current, 'this_month'], [previous, 'last_month']].filter(([m]) => m).map(([m, label]) => {
+      const detail = [`${this._fmt(m.kwh)} kWh`];
+      if (m.kwh) detail.push(this._t('add_share', { p: this._fmt((m.add / m.kwh) * 100) }));
+      // Data can start part way into a month.
+      if (m.first - m.start > 48 * HOUR) detail.push(this._t('from_day', { v: new Date(m.first).toLocaleDateString(locale, { day: 'numeric', month: 'short' }) }));
+      const partial = m.priced > 0 && m.priced < m.kwh * 0.95;
+      if (partial) detail.push(this._t('no_price'));
+      return this._row(this._t(label), `<span class="stack"><span class="big">${m.priced ? `${esc(this._fmt(m.cost))} ${esc(currency)}` : '—'}</span>
+        <span class="muted">${esc(detail.join(', '))}</span></span>`);
+    }).join('');
+  }
+
   _renderCop() {
     const points = this._copPoints().sort((a, b) => a.temp - b.temp);
     const head = `<div class="head"><span>${esc(this._t('cop_vs'))}</span><span class="muted">${points.length ? esc(this._t('cop_days', { n: points.length })) : ''}</span></div>`;
@@ -660,9 +814,13 @@ class NibeHeatpumpCard extends HTMLElement {
         };
       },
     };
-    return `<ha-card class="copcard">${head}<div class="plot days" data-chart="copscatter">
+    const normal = this._copNormal();
+    const note = normal ? `<div class="${normal.diff <= NORMAL_LIMIT ? 'warn' : 'muted'}">${esc(this._t('normal_line', {
+      v: this._fmt(normal.day.cop, 1), t: `${this._fmt(normal.day.temp)}°`, n: this._fmt(normal.normal, 1),
+    }))}</div>` : '';
+    return `<ha-card class="copcard">${head}${note}<div class="plot days" data-chart="copscatter">
       <svg viewBox="0 0 300 150" role="img" aria-label="${esc(this._t('cop_vs'))}">${yAxis}${xAxis}
-        ${points.map((p) => `<circle class="copdot" cx="${x(p.temp).toFixed(1)}" cy="${y(p.cop).toFixed(1)}" r="3"/>`).join('')}</svg>
+        ${points.map((p) => `<circle class="copdot${p.start === normal?.day.start ? ' latest' : ''}" cx="${x(p.temp).toFixed(1)}" cy="${y(p.cop).toFixed(1)}" r="${p.start === normal?.day.start ? 5 : 3}"/>`).join('')}</svg>
       <div class="cursor" hidden></div><div class="tip" hidden></div></div></ha-card>`;
   }
 
@@ -873,32 +1031,18 @@ class NibeHeatpumpCard extends HTMLElement {
       </div>
       <div class="plot days" data-chart="energy"><svg viewBox="0 0 300 110" role="img" aria-label="${esc(this._t('energy'))}">${axes}${bars}${line}</svg>
         <div class="cursor" hidden></div><div class="tip" hidden></div></div>
-      <div class="muted">${esc(this._t('legend'))}</div></ha-card>`;
+      <div class="muted">${esc(this._t('legend'))}</div>${this._renderMonths()}</ha-card>`;
   }
 
   _renderHealth() {
     const rows = [];
-    const filter = this._num('filter');
-    if (filter !== null) {
-      const limit = num(this._config.filter_limit);
-      const now = Date.now();
-      const samples = [];
-      for (let h = 0; h < 7 * 24; h += 6) {
-        const v = valueAt(this._history[this._ids.filter], now - h * HOUR);
-        if (v !== null) samples.push(v);
-      }
-      const avg = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : null;
-      const recent = [];
-      for (let h = 0; h < 24; h++) {
-        const v = valueAt(this._history[this._ids.filter], now - h * HOUR);
-        if (v !== null) recent.push(v);
-      }
-      // The momentary value jumps with the air flow, so the warning uses 24 h.
-      const day = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : filter;
-      const warn = limit !== null && day >= limit;
-      const status = limit === null ? '' : `${this._t(warn ? 'filter_check' : 'ok')}, `;
-      rows.push(this._row(this._t('filter'), `<span class="stack"><span class="${warn ? 'bad' : ''}">${esc(status + this._fmt(day, 1))} %</span>
-        <span class="muted">${esc([this._t('now', { v: `${this._fmt(filter, 1)} %` }), avg === null ? '' : this._t('avg7', { v: `${this._fmt(avg, 1)} %` })].filter(Boolean).join(', '))}</span></span>`, 'filter'));
+    const filter = this._filterState();
+    if (filter) {
+      const status = filter.limit === null ? '' : `${this._t(filter.warn ? 'filter_check' : 'ok')}, `;
+      const detail = [this._t('now', { v: `${this._fmt(filter.value, 1)} %` }),
+        filter.week === null ? '' : this._t('avg7', { v: `${this._fmt(filter.week, 1)} %` })].filter(Boolean).join(', ');
+      rows.push(this._row(this._t('filter'), `<span class="stack"><span class="${filter.warn ? 'bad' : ''}">${esc(status + this._fmt(filter.day, 1))} %</span>
+        <span class="muted">${esc(detail)}</span></span>`, 'filter'));
     }
     const starts = this._num('starts');
     if (starts !== null) {
@@ -994,6 +1138,9 @@ const STYLE = `
   .el { fill:var(--info-color); } .add { fill:var(--warning-color); }
   .cop { stroke:var(--success-color); } .copdot { fill:var(--success-color); }
   .empty { padding:24px 0; text-align:center; }
+  .summary { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+  .ctl.alert { border-color:var(--warning-color); color:var(--warning-color); text-align:left; }
+  .copdot.latest { fill:var(--primary-color); }
 `;
 
 class NibeHeatpumpCardEditor extends HTMLElement {
@@ -1021,7 +1168,7 @@ class NibeHeatpumpCardEditor extends HTMLElement {
       });
       this.appendChild(this._form);
     }
-    const labels = { layout: 'ed_layout', prefix: 'ed_prefix', price_entity: 'ed_price', price_addon: 'ed_addon', currency: 'ed_currency', filter_limit: 'ed_filter' };
+    const labels = { price_statistics_entity: 'ed_price_stats', layout: 'ed_layout', prefix: 'ed_prefix', price_entity: 'ed_price', price_addon: 'ed_addon', currency: 'ed_currency', filter_limit: 'ed_filter' };
     this._form.computeLabel = (s) => (labels[s.name] ? tr(lang, labels[s.name]) : s.name);
     this._form.hass = this._hass;
     this._form.data = this._config;
@@ -1030,6 +1177,7 @@ class NibeHeatpumpCardEditor extends HTMLElement {
         { name: 'layout', selector: { select: { mode: 'dropdown', options: ['auto', 'wide', 'standard', 'column'].map((v) => ({ value: v, label: tr(lang, `layout_${v}`) })) } } },
         { name: 'prefix', selector: { text: {} } },
         { name: 'price_entity', selector: { entity: { domain: 'sensor' } } },
+        { name: 'price_statistics_entity', selector: { entity: { domain: 'sensor' } } },
         { name: 'price_addon', selector: { number: { mode: 'box', step: 0.01 } } },
         { name: 'currency', selector: { text: {} } },
         { name: 'filter_limit', selector: { number: { mode: 'box', step: 0.5 } } },

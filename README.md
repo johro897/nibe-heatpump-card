@@ -8,6 +8,9 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 
 ## Features
 
+- A summary line that says everything is fine, or what to look at
+- Cost this month and last month, with the additive heater share
+- Yesterday's COP compared with what is normal at that outdoor temperature
 - Status: current activity, compressor frequency, alarms, connection, outdoor and hot water temperature, power, cost today, fan
 - Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
 - Controls: heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control
@@ -42,6 +45,7 @@ cards:
 | `layout` | `auto` | `auto` follows the width (one, two or three columns), `wide` is the full-page layout, `standard` two columns, `column` one column. |
 | `prefix` | detected | Entity prefix, for example `f730_cu_3x400v`. Detected from the `*_degree_minutes` sensor. |
 | `price_entity` | – | Electricity price per kWh. Without it no cost is shown. Units starting with `öre` are converted. |
+| `price_statistics_entity` | `price_entity` | Price sensor used for monthly cost, if `price_entity` has no long-term statistics. |
 | `price_addon` | `0` | Grid fee and tax added per kWh, in the main currency unit. |
 | `currency` | `kr` | Text after costs. |
 | `filter_limit` | – | Warn when the 24 h average of "decrease from reference value" reaches this percentage. |
@@ -54,6 +58,8 @@ cards:
 - A 7 day graph needs at least 7 days of recorder history.
 - COP vs. outdoor temperature also needs long-term statistics on the outdoor sensor.
 - Curves are averaged for readability; the hover shows the recorded value.
+- Monthly cost multiplies hourly statistics of energy and price; expect a few percent of error.
+- The summary warns for: no data from the pump, alarm, filter over `filter_limit`, hot water under 40°, COP 15 % or more below normal (needs 5 comparable days), new firmware.
 - COP is for the whole system: produced heat (which includes the additive heater) divided by all electricity.
 - "Nibe: 1 year" comes from the pump's own yearly counters. Which period they cover is unknown, so do not compare them directly with the daily figures.
 - myUplink is a cloud service, so changes can take a few minutes to show.
@@ -65,6 +71,9 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.1.6
+- Summary line, monthly cost and COP compared with normal.
 
 ### 0.1.5
 - The yearly COP is labelled as the pump's own figure.

@@ -74,6 +74,22 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   card.hass = { ...hass };
   check('defrosting shown in the header', root.querySelector('.status .head').textContent.includes('Avfrostar'));
   check('soft hyphen option is translated', card._option('One\u00ad-time increase') === 'En gång' && card._option('3 hr') === '3 h');
+  hass.states[`sensor.${P}_status`] = { state: 'Heating', attributes: {}, last_updated: '30' };
+  hass.states[`sensor.${P}_decrease_from_reference_value`] = { state: '-4.5', attributes: {}, last_updated: '30' };
+  card.hass = { ...hass };
+  const [prev, curr] = card._months();
+  check('month totals with additive and price', Math.abs(prev.add / prev.kwh - 1 / 6) < 0.001 && Math.abs(prev.cost - prev.kwh) < 0.01
+    && prev.kwh > 27 * 24 * 1.2 && !!curr);
+  check('months shown in energy card', /Denna månad.*Förra månaden/s.test(root.querySelector('.energy').textContent));
+  check('normal COP line', root.querySelector('.copcard').textContent.includes('normalt vid') && root.querySelectorAll('.copdot.latest').length === 1);
+  check('summary says all good', root.querySelector('.summary').textContent.includes('Allt ser bra ut'));
+  hass.states[`sensor.${P}_hot_water_top_bt7`] = { state: '35', attributes: {}, last_updated: '31' };
+  hass.states[`binary_sensor.${P}_uppkoppling`] = { state: 'off', attributes: {}, last_updated: '31' };
+  for (const row of card._statistics[`sensor.${T}_el_energy_produced_heating_current_hour`].slice(0, 1)) row.change /= 2;
+  card.hass = { ...hass };
+  const alerts = [...root.querySelectorAll('.alert')].map((e) => e.textContent).join('|');
+  check('warnings listed', alerts.includes('Lite varmvatten') && alerts.includes('rapporterar inte') && alerts.includes('under det normala'));
+  check('warnings are 44 px', [...root.querySelectorAll('.alert')].every((e) => e.getBoundingClientRect().height >= 44));
   const columns = () => getComputedStyle(root.querySelector('.grid')).gridTemplateColumns.split(' ').length;
   for (const [width, layout, expected] of [[1600, 'auto', 3], [900, 'auto', 2], [400, 'auto', 1], [1000, 'wide', 3], [1600, 'standard', 2], [900, 'column', 1]]) {
     card.style.width = `${width}px`;

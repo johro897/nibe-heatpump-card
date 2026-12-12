@@ -64,6 +64,16 @@ function mockHass({ language = 'sv' } = {}) {
     calls,
     callService: async (domain, service, data) => calls.push({ domain, service, data }),
     callWS: async (msg) => {
+      if (msg.type === 'recorder/statistics_during_period' && msg.period === 'hour') {
+        return Object.fromEntries(msg.statistic_ids.map((id) => {
+          const rows = [];
+          for (let time = Date.parse(msg.start_time); time < Date.parse(msg.end_time) - H; time += H) {
+            rows.push(id === 'sensor.test_price' ? { start: time, mean: 1 }
+              : { start: time, change: id.includes('additional') ? 0.2 : id.includes('produced') ? 3 : 1 });
+          }
+          return [id, rows];
+        }));
+      }
       if (msg.type === 'recorder/statistics_during_period') {
         return Object.fromEntries(msg.statistic_ids.map((id) => [id, Array.from({ length: 40 }, (_, i) => {
           const temp = -10 + ((i * 7) % 20);

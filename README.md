@@ -4,7 +4,7 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 
 ![Card](screenshots/card.png)
 
-*Screenshot with made-up demo data.*
+*Full page layout in Home Assistant, shown in Swedish.*
 
 ## Features
 
@@ -13,6 +13,8 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 - A summary line that says everything is fine, or what to look at
 - Alarms, connection, outdoor and hot water temperature, power, cost today, fan
 - Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
+
+![Activity banner and timeline](screenshots/banner.png)
 
 **Controls**
 - Heating offset, hot water comfort, temporary lux, increased ventilation, Smart Control

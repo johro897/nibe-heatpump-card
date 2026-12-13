@@ -9,8 +9,9 @@ A Lovelace card for a Nibe heat pump exposed through the Home Assistant **myUpli
 ## Features
 
 **At a glance**
+- A banner showing what the pump is doing right now (heating, hot water, defrosting, idle, no contact), since when, and a timeline of the last 6 hours
 - A summary line that says everything is fine, or what to look at
-- Current activity (including defrosting), alarms, connection, outdoor and hot water temperature, power, cost today, fan
+- Alarms, connection, outdoor and hot water temperature, power, cost today, fan
 - Flow schematic with supply, return, hot water tank and heat recovered from the exhaust air
 
 **Controls**
@@ -69,6 +70,7 @@ cards:
 
 ## Notes
 
+- The pump reports roughly every five minutes, so the times in the banner are approximate and a short defrost can be missed.
 - Electricity is the "used" sensors **plus** the additive heater sensors.
 - The 7 day energy, COP and cost come from the pump's `*_past_hour` sensors and the recorder history. COP vs. outdoor temperature uses long-term statistics of the `*_current_hour` sensors. Days older than your recorder retention are empty, and only completed hours are counted.
 - The defrost button is not remembered; shading is on again after a reload.
@@ -90,6 +92,9 @@ cards:
 - **A value shows `—`**: the entity is disabled or unavailable. Enable it in the myUplink integration or override it under `entities`.
 
 ## Changelog
+
+### 0.2.4
+- A clear activity banner at the top, with a 6 hour timeline.
 
 ### 0.2.3
 - Monthly cost is now shown with price sensors that only store the last value in long-term statistics (`state_class: total`, for example Nord Pool).

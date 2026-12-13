@@ -92,10 +92,10 @@ cards:
 ## Changelog
 
 ### 0.2.3
-- The additive heater power is only shown while the heater is active, and is labelled as a step. The pump's sensor keeps its last value after the heater has switched off.
 - Monthly cost is now shown with price sensors that only store the last value in long-term statistics (`state_class: total`, for example Nord Pool).
 - Daily cost uses the average of each hour's prices instead of one of them.
 - The energy card says that the exhaust fan is not included.
+- The additive heater power is only shown while the heater is active, and is labelled as a step. The pump's sensor keeps its last value after the heater has switched off.
 
 ### 0.2.1
 - Defrosting is shaded in the degree minute and supply line graphs (6 h and 24 h), with a button to turn it off.

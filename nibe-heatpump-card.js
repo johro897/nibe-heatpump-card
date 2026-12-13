@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.2.3';
+const CARD_VERSION = '0.2.4';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
@@ -16,6 +16,12 @@ const NORMAL_SPAN = 2.5;
 const NORMAL_MIN_DAYS = 5;
 const NORMAL_LIMIT = -0.15;
 const HOT_WATER_LOW = 40;
+const TIMELINE_HOURS = 6;
+
+const ACTIVITY_ICONS = {
+  heating: 'mdi:home-thermometer', hotwater: 'mdi:water-boiler', defrost: 'mdi:snowflake-melt',
+  cooling: 'mdi:snowflake', idle: 'mdi:sleep', offline: 'mdi:cloud-off-outline', other: 'mdi:heat-pump',
+};
 
 /* key: [domain, ...object id suffixes after the pump prefix] */
 const ENTITIES = {
@@ -72,6 +78,9 @@ const TRANSLATIONS = {
     supply: 'Supply line', actual: 'actual', calculated: 'calculated', shaded: 'shaded = hot water', key_water: 'hot water', key_defrost: 'defrost', defrost_word: 'defrost', defrost_toggle: 'Defrost',
     energy: 'Energy and cost', days: '7 days', cop_yesterday: 'COP yesterday', cop_year: 'Nibe: 1 year {v}',
     add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
+    no_contact: 'No contact', since: 'since {v}', stale: 'Values may be old', defrost_note: 'Normal, no heat right now', nth_today: 'no. {n} today',
+    was_heating: 'Last: heated the house until {v}', was_hotwater: 'Last: made hot water until {v}', was_defrost: 'Last: defrosted until {v}', was_cooling: 'Last: cooled until {v}',
+    supply_now: 'supply {v} (calculated {c})', tank: 'Tank {v}', timeline: 'Last {n} hours', now_word: 'now',
     all_good: 'Everything looks fine', warn_offline: 'The pump is not reporting, values may be old', warn_alarm: 'The pump has an alarm', warn_code: 'Alarm code {v}',
     warn_filter: 'Check the air filter', warn_hw: 'Little hot water ({v})', warn_cop: 'Yesterday\'s COP was {p} % below normal', warn_fw: 'New firmware available',
     normal_line: 'Yesterday {v}, normal at {t} is {n}', this_month: 'This month', last_month: 'Last month', from_day: 'from {v}', add_share: 'additive {p} %', no_price: 'price missing for part', fan_excluded: 'Energy and cost do not include the exhaust fan.',
@@ -97,6 +106,9 @@ const TRANSLATIONS = {
     supply: 'Framledning', actual: 'faktisk', calculated: 'beräknad', shaded: 'skuggat = varmvatten', key_water: 'varmvatten', key_defrost: 'avfrostning', defrost_word: 'avfrostning', defrost_toggle: 'Avfrostning',
     energy: 'Energi och kostnad', days: '7 dygn', cop_yesterday: 'Värmefaktor i går', cop_year: 'Nibe: 1 år {v}',
     add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
+    no_contact: 'Ingen kontakt', since: 'sedan {v}', stale: 'Värdena kan vara gamla', defrost_note: 'Normalt, ingen värme just nu', nth_today: 'nr {n} i dag',
+    was_heating: 'Senast: värmde huset till {v}', was_hotwater: 'Senast: gjorde varmvatten till {v}', was_defrost: 'Senast: avfrostade till {v}', was_cooling: 'Senast: kylde till {v}',
+    supply_now: 'fram {v} (beräknad {c})', tank: 'Tanken {v}', timeline: 'Senaste {n} timmarna', now_word: 'nu',
     all_good: 'Allt ser bra ut', warn_offline: 'Pumpen rapporterar inte, värdena kan vara gamla', warn_alarm: 'Pumpen larmar', warn_code: 'Larmkod {v}',
     warn_filter: 'Kontrollera luftfiltret', warn_hw: 'Lite varmvatten ({v})', warn_cop: 'Värmefaktorn i går var {p} % under det normala', warn_fw: 'Ny programvara finns',
     normal_line: 'I går {v}, normalt vid {t} är {n}', this_month: 'Denna månad', last_month: 'Förra månaden', from_day: 'från {v}', add_share: 'tillsats {p} %', no_price: 'pris saknas för en del', fan_excluded: 'El och kostnad omfattar inte frånluftsfläkten.',
@@ -718,15 +730,133 @@ class NibeHeatpumpCard extends HTMLElement {
     return `<div class="summary">${warnings.map(([text, key]) => `<button class="ctl alert" data-action="info" data-key="${key}">! ${esc(text)}</button>`).join('')}</div>`;
   }
 
+  /* What the pump is doing, from its status and priority. */
+  _activity(status, priority) {
+    const gone = (v) => !v || v === 'unavailable' || v === 'unknown';
+    // While defrosting the priority reads "Off", so the status wins.
+    if (String(status).toLowerCase() === 'defrosting') return 'defrost';
+    const value = gone(priority) ? status : priority;
+    if (gone(value)) return 'offline';
+    const low = String(value).toLowerCase();
+    return low.includes('water') ? 'hotwater' : low.includes('heat') ? 'heating'
+      : low.includes('cool') ? 'cooling' : low === 'off' ? 'idle' : 'other';
+  }
+
+  /* [start, activity] for each change in the recorded history, ending with the current one. */
+  _activityLog(current) {
+    const status = this._history[this._ids.status] || [];
+    const priority = this._history[this._ids.priority] || [];
+    const times = [...status, ...priority].map(([t]) => t).sort((a, b) => a - b);
+    const last = (series, time) => {
+      let found;
+      for (const [t, v] of series) {
+        if (t > time) break;
+        found = v;
+      }
+      return found;
+    };
+    const log = [];
+    for (const t of times) {
+      const activity = this._activity(last(status, t), last(priority, t));
+      if (log[log.length - 1]?.[1] !== activity) log.push([t, activity]);
+    }
+    // The state can be newer than the fetched history.
+    if (log.length && log[log.length - 1][1] !== current) {
+      const id = current === 'defrost' ? this._ids.status : this._ids.priority || this._ids.status;
+      const changed = Date.parse(this._hass.states[id]?.last_changed);
+      log.push([Number.isFinite(changed) ? Math.max(changed, log[log.length - 1][0]) : Date.now(), current]);
+    }
+    return log;
+  }
+
+  _clock(time) {
+    return new Date(time).toLocaleTimeString(langOf(this._hass) === 'sv' ? 'sv-SE' : 'en-GB', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  _defrostsToday() {
+    const midnight = startOfDay(Date.now());
+    let count = 0;
+    let last = '';
+    for (const [t, v] of this._history[this._ids.status] || []) {
+      if (v === 'unavailable' || v === 'unknown') continue;
+      if (v === 'Defrosting' && last !== v && t >= midnight) count++;
+      last = v;
+    }
+    return count;
+  }
+
+  _activityName(activity) {
+    if (activity === 'offline') return this._t('no_contact');
+    if (activity === 'other') return this._state('priority')?.state || this._state('status')?.state || '—';
+    return this._t(activity);
+  }
+
+  _renderBanner() {
+    const offline = this._state('connected')?.state === 'off';
+    const activity = offline ? 'offline' : this._activity(this._state('status')?.state, this._state('priority')?.state);
+    const log = this._activityLog(activity);
+    const now = Date.now();
+    // The first entry started before the history did, so its start is unknown.
+    const since = log.length > 1 ? log[log.length - 1][0] : null;
+    const previous = log.length > 1 ? log[log.length - 2] : null;
+
+    const detail = [];
+    const hz = this._num('compressor_hz');
+    const supply = this._num('supply');
+    const calc = this._num('supply_calc');
+    const top = this._num('hw_top');
+    const degrees = (v) => `${this._fmt(v, 1)}°`;
+    if (activity === 'heating' || activity === 'cooling' || activity === 'other') {
+      if (hz) detail.push(`${this._t('compressor')} ${this._fmt(hz)} Hz`);
+      if (supply !== null && calc !== null) detail.push(this._t('supply_now', { v: degrees(supply), c: degrees(calc) }));
+    } else if (activity === 'hotwater') {
+      if (top !== null) detail.push(this._t('tank', { v: degrees(top) }));
+      if (hz) detail.push(`${this._t('compressor')} ${this._fmt(hz)} Hz`);
+    } else if (activity === 'defrost') {
+      detail.push(this._t('defrost_note'));
+      const count = this._defrostsToday();
+      if (count) detail.push(this._t('nth_today', { n: this._fmt(count) }));
+    } else if (activity === 'idle' && previous && ['heating', 'hotwater', 'defrost', 'cooling'].includes(previous[1])) {
+      detail.push(this._t(`was_${previous[1]}`, { v: this._clock(since) }));
+    } else if (activity === 'offline') {
+      detail.push(this._t('stale'));
+    }
+    const chips = [];
+    const lux = this._state('temporary_lux')?.state;
+    if (lux && lux.toLowerCase() !== 'off') chips.push(this._t('extra_hw'));
+    if (this._state('ventilation')?.state === 'on') chips.push(this._t('boost_vent'));
+
+    let duration = '';
+    if (since !== null) {
+      const minutes = Math.max(0, Math.round((now - since) / 60e3));
+      duration = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+    }
+    return `<div class="banner act-${activity}" role="button" tabindex="0" data-action="info" data-key="${this._ids.priority && activity !== 'defrost' ? 'priority' : 'status'}">
+        <ha-icon icon="${ACTIVITY_ICONS[activity]}"></ha-icon>
+        <div class="what"><div class="name">${esc(this._activityName(activity))}</div>
+          <div class="detail">${esc(detail.join(' · '))}</div>
+          ${chips.length ? `<div class="chips">${chips.map((c) => `<span>${esc(c)}</span>`).join('')}</div>` : ''}</div>
+        ${since === null ? '' : `<div class="when"><span>${esc(this._t('since', { v: this._clock(since) }))}</span> <span>${esc(duration)}</span></div>`}
+      </div>${this._renderTimeline(log, now)}`;
+  }
+
+  _renderTimeline(log, now) {
+    const t0 = now - TIMELINE_HOURS * HOUR;
+    const parts = log.map(([start, activity], i) => ({ activity, a: Math.max(start, t0), b: log[i + 1]?.[0] ?? now }))
+      .filter((p) => p.b > p.a);
+    if (!parts.length) return '';
+    const x = (t) => ((t - t0) / (now - t0)) * 100;
+    const bars = parts.map((p) => `<span class="act-${p.activity}" style="left:${x(p.a).toFixed(2)}%;width:${(x(p.b) - x(p.a)).toFixed(2)}%" title="${esc(`${this._activityName(p.activity)} ${this._clock(p.a)}–${this._clock(p.b)}`)}"></span>`).join('');
+    const used = [...new Set(parts.map((p) => p.activity))];
+    return `<div class="timeline" role="img" aria-label="${esc(this._t('timeline', { n: TIMELINE_HOURS }))}">${bars}</div>
+      <div class="scale muted"><span>−${TIMELINE_HOURS} h</span>
+        <span class="legend">${used.map((a) => `<span><i class="act-${a}"></i>${esc(this._activityName(a))}</span>`).join('')}</span>
+        <span>${esc(this._t('now_word'))}</span></div>`;
+  }
+
   _renderStatus(days) {
     const raw = this._state('status')?.state || '';
-    // While defrosting the priority reads "Off", so the status wins.
     const defrosting = raw.toLowerCase() === 'defrosting';
-    const status = (defrosting ? raw : this._state('priority')?.state || raw);
-    const low = status.toLowerCase();
-    const activity = defrosting ? 'defrost' : low.includes('water') ? 'hotwater' : low.includes('heat') ? 'heating'
-      : low.includes('cool') ? 'cooling' : low === 'off' ? 'idle' : null;
-    const hz = this._num('compressor_hz');
     const connected = this._state('connected')?.state;
     const alarm = this._state('alarm')?.state === 'on';
     const code = this._num('alarm_code');
@@ -738,10 +868,9 @@ class NibeHeatpumpCard extends HTMLElement {
     const currency = this._config.currency || 'kr';
     // The power sensor keeps its last step after the heater has switched off.
     const addPower = this._state('add_heat')?.state === 'Active' ? this._num('add_heat_power') : null;
-    return `<ha-card class="wide status"><div class="head">
-        <span>${esc(activity ? this._t(activity) : status || '—')}${hz ? `, ${esc(this._fmt(hz))} Hz` : ''}</span>
+    return `<ha-card class="wide status">${this._renderBanner()}<div class="health-line">${this._renderSummary()}
         <span class="muted">${connected ? esc(this._t(connected === 'on' ? 'connected' : 'disconnected')) : ''} ${badge}</span>
-      </div>${this._renderSummary()}<div class="tiles">
+      </div><div class="tiles">
       ${this._tile(this._t('outdoor'), this._val('outdoor', 1, '°'), '', 'outdoor')}
       ${this._tile(this._t('hot_water'), this._val('hw_top', 1, '°'), minutes === null ? '' : this._t('about_min', { n: this._fmt(minutes) }), 'hw_top')}
       ${this._tile(this._t('power'), this._val('power', 2, ' kW'), addPower === null ? '' : this._t('add_heat', { v: `${this._fmt(addPower, 1)} kW` }), 'power')}
@@ -1088,14 +1217,7 @@ class NibeHeatpumpCard extends HTMLElement {
     }
     const log = this._history[this._ids.status];
     if (log?.length) {
-      const midnight = startOfDay(Date.now());
-      let count = 0;
-      let last = '';
-      for (const [t, v] of log) {
-        if (v === 'unavailable' || v === 'unknown') continue;
-        if (v === 'Defrosting' && last !== v && t >= midnight) count++;
-        last = v;
-      }
+      const count = this._defrostsToday();
       rows.push(this._row(this._t('defrosts'), esc(this._fmt(count)), 'status'));
     }
     const code = this._num('alarm_code');
@@ -1177,7 +1299,32 @@ const STYLE = `
   .el { fill:var(--info-color); } .add { fill:var(--warning-color); }
   .cop { stroke:var(--success-color); } .copdot { fill:var(--success-color); }
   .empty { padding:24px 0; text-align:center; }
-  .summary { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+  .health-line { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px; margin:8px 0; }
+  .summary { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .act-heating { --act:var(--warning-color); } .act-hotwater { --act:var(--error-color); }
+  .act-defrost { --act:var(--info-color); } .act-cooling { --act:var(--primary-color); }
+  .act-idle, .act-offline { --act:var(--secondary-text-color); } .act-other { --act:var(--success-color); }
+  .banner { display:flex; align-items:center; gap:14px; min-height:64px; padding:10px 14px; border-radius:12px; cursor:pointer;
+    border:1px solid var(--act); background:color-mix(in srgb, var(--act) 18%, transparent); }
+  .banner ha-icon { --mdc-icon-size:36px; color:var(--act); flex:none; }
+  .what { min-width:0; flex:1; }
+  .name { font-size:22px; font-weight:500; line-height:1.3; }
+  .detail { font-size:14px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+  .chips span { font-size:12px; border:1px solid var(--act); border-radius:10px; padding:1px 8px; }
+  .when { display:flex; flex-direction:column; text-align:right; font-size:14px; white-space:nowrap; }
+  @container (max-width:520px) {
+    .banner { flex-wrap:wrap; column-gap:10px; row-gap:2px; }
+    .banner ha-icon { --mdc-icon-size:28px; }
+    .name { font-size:20px; }
+    .what { flex-basis:calc(100% - 50px); }
+    .when { flex-basis:100%; flex-direction:row; justify-content:flex-end; gap:8px; font-size:12px; }
+  }
+  .timeline { position:relative; height:10px; margin-top:8px; border-radius:5px; overflow:hidden; background:var(--divider-color); }
+  .timeline span { position:absolute; top:0; bottom:0; background:var(--act); }
+  .scale { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-top:2px; }
+  .legend { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; background:var(--act); }
   .ctl.alert { border-color:var(--warning-color); color:var(--warning-color); text-align:left; }
   .copdot.latest { fill:var(--primary-color); }
 `;

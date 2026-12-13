@@ -89,6 +89,17 @@ function mockHass({ language = 'sv' } = {}) {
   };
 }
 
+/* Stand-in for HA's icons outside HA. */
+if (!customElements.get('ha-icon')) {
+  const glyphs = { 'home-thermometer': '⌂', 'water-boiler': '♨', 'snowflake-melt': '❄', snowflake: '❄', sleep: 'z', 'cloud-off-outline': '!', 'heat-pump': '○' };
+  customElements.define('ha-icon', class extends HTMLElement {
+    connectedCallback() {
+      this.textContent = glyphs[(this.getAttribute('icon') || '').replace('mdi:', '')] || '';
+      this.style.cssText = 'font-size:30px;line-height:36px;width:36px;text-align:center';
+    }
+  });
+}
+
 /* HA's ha-card is not available outside HA. */
 if (!customElements.get('ha-card')) {
   const style = document.createElement('style');

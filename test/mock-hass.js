@@ -68,7 +68,7 @@ function mockHass({ language = 'sv' } = {}) {
         return Object.fromEntries(msg.statistic_ids.map((id) => {
           const rows = [];
           for (let time = Date.parse(msg.start_time); time < Date.parse(msg.end_time) - H; time += H) {
-            rows.push(id === 'sensor.test_price' ? { start: time, mean: 1 }
+            rows.push(id === 'sensor.test_price' ? { start: time, state: 1 }
               : { start: time, change: id.includes('additional') ? 0.2 : id.includes('produced') ? 3 : 1 });
           }
           return [id, rows];

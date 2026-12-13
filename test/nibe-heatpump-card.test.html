@@ -94,6 +94,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const [prev, curr] = card._months();
   check('month totals with additive and price', Math.abs(prev.add / prev.kwh - 1 / 6) < 0.001 && Math.abs(prev.cost - prev.kwh) < 0.01
     && prev.kwh > 27 * 24 * 1.2 && !!curr);
+  const hourly = card._month['sensor.test_price'];
+  card._month['sensor.test_price'] = hourly.map((r) => ({ ...r, mean: 2 }));
+  check('price mean wins over state', Math.abs(card._months()[0].cost - 2 * prev.kwh) < 0.01);
+  card._month['sensor.test_price'] = hourly;
+  const saved = card._history['sensor.test_price'];
+  const quarterly = [];
+  for (let q = Math.floor(days[0].start / H) * 4; q * (H / 4) < Date.now(); q++) quarterly.push([q * (H / 4), String((q % 4) + 1)]);
+  card._history['sensor.test_price'] = quarterly;
+  const day = card._energyDays()[5];
+  check('daily cost averages the quarter prices', Math.abs(day.cost - day.in * 2.5) < 0.01);
+  card._history['sensor.test_price'] = saved;
   check('months shown in energy card', /Denna månad.*Förra månaden/s.test(root.querySelector('.energy').textContent));
   check('normal COP line', root.querySelector('.copcard').textContent.includes('normalt vid') && root.querySelectorAll('.copdot.latest').length === 1);
   check('summary says all good', root.querySelector('.summary').textContent.includes('Allt ser bra ut'));

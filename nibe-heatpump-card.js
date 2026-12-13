@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.2.1';
+const CARD_VERSION = '0.2.2';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
@@ -74,7 +74,7 @@ const TRANSLATIONS = {
     add_today: 'Additive today', of_el: '{p} % of electricity', legend: 'kWh: blue electricity, orange additive. Green: COP (right axis)', period: 'Period', top: 'top (BT7)', charge: 'charge sensor (BT6)', dm_short: 'degree minutes', cop_vs: 'COP vs. outdoor temperature', cop_days: '{n} days', cop_empty: 'Needs at least two full days of data',
     all_good: 'Everything looks fine', warn_offline: 'The pump is not reporting, values may be old', warn_alarm: 'The pump has an alarm', warn_code: 'Alarm code {v}',
     warn_filter: 'Check the air filter', warn_hw: 'Little hot water ({v})', warn_cop: 'Yesterday\'s COP was {p} % below normal', warn_fw: 'New firmware available',
-    normal_line: 'Yesterday {v}, normal at {t} is {n}', this_month: 'This month', last_month: 'Last month', from_day: 'from {v}', add_share: 'additive {p} %', no_price: 'price missing for part',
+    normal_line: 'Yesterday {v}, normal at {t} is {n}', this_month: 'This month', last_month: 'Last month', from_day: 'from {v}', add_share: 'additive {p} %', no_price: 'price missing for part', fan_excluded: 'Energy and cost do not include the exhaust fan.',
     ed_price_stats: 'Price sensor with long-term statistics (if not the one above)',
     health: 'Pump health', filter: 'Filter', filter_check: 'Check filter', ok: 'OK', avg7: '7-day average {v}', now: 'now {v}',
     starts: 'Compressor starts', defrosts: 'Defrosts today', today: '{n} today', per_start: 'average {h} h per start',
@@ -99,7 +99,7 @@ const TRANSLATIONS = {
     add_today: 'Tillsats i dag', of_el: '{p} % av elen', legend: 'kWh: blå el, orange tillsats. Grön: värmefaktor (höger axel)', period: 'Period', top: 'topp (BT7)', charge: 'laddgivare (BT6)', dm_short: 'gradminuter', cop_vs: 'Värmefaktor mot utetemperatur', cop_days: '{n} dygn', cop_empty: 'Behöver minst två hela dygn med data',
     all_good: 'Allt ser bra ut', warn_offline: 'Pumpen rapporterar inte, värdena kan vara gamla', warn_alarm: 'Pumpen larmar', warn_code: 'Larmkod {v}',
     warn_filter: 'Kontrollera luftfiltret', warn_hw: 'Lite varmvatten ({v})', warn_cop: 'Värmefaktorn i går var {p} % under det normala', warn_fw: 'Ny programvara finns',
-    normal_line: 'I går {v}, normalt vid {t} är {n}', this_month: 'Denna månad', last_month: 'Förra månaden', from_day: 'från {v}', add_share: 'tillsats {p} %', no_price: 'pris saknas för en del',
+    normal_line: 'I går {v}, normalt vid {t} är {n}', this_month: 'Denna månad', last_month: 'Förra månaden', from_day: 'från {v}', add_share: 'tillsats {p} %', no_price: 'pris saknas för en del', fan_excluded: 'El och kostnad omfattar inte frånluftsfläkten.',
     ed_price_stats: 'Prissensor med långtidsstatistik (om inte samma som ovan)',
     health: 'Pumpens hälsa', filter: 'Filter', filter_check: 'Kontrollera filtret', ok: 'OK', avg7: 'snitt 7 dygn {v}', now: 'nu {v}',
     starts: 'Kompressorstarter', defrosts: 'Avfrostningar i dag', today: '{n} i dag', per_start: 'snitt {h} h per start',
@@ -410,7 +410,8 @@ class NibeHeatpumpCard extends HTMLElement {
         end_time: new Date().toISOString(),
         statistic_ids: [...energy, price].filter(Boolean),
         period: 'hour',
-        types: ['mean', 'change'],
+        // Price sensors with state_class "total" have no mean, only the last value.
+        types: ['mean', 'state', 'change'],
       }) || {};
       this._render();
     } catch (err) {
@@ -426,7 +427,7 @@ class NibeHeatpumpCard extends HTMLElement {
     const priceUnit = this._hass.states[priceId]?.attributes?.unit_of_measurement || '';
     const priceScale = /^(öre|ore|c|¢)/i.test(priceUnit) ? 0.01 : 1;
     const addon = num(this._config.price_addon) ?? 0;
-    const price = new Map((this._month[priceId] || []).map((r) => [new Date(r.start).getTime(), num(r.mean)]));
+    const price = new Map((this._month[priceId] || []).map((r) => [new Date(r.start).getTime(), num(r.mean ?? r.state)]));
     const current = new Date();
     current.setHours(0, 0, 0, 0);
     current.setDate(1);
@@ -569,7 +570,9 @@ class NibeHeatpumpCard extends HTMLElement {
         if (total !== null) day.in = (day.in ?? 0) + total;
         if (out !== null) day.out = (day.out ?? 0) + out;
         if (add !== null) day.add = (day.add ?? 0) + add;
-        const price = valueAt(this._history[ids.price], t + HOUR / 2);
+        // The price can change every quarter, so average the four of the hour.
+        const quarters = [1, 3, 5, 7].map((q) => valueAt(this._history[ids.price], Math.min(t + (q * HOUR) / 8, now))).filter((v) => v !== null);
+        const price = quarters.length ? quarters.reduce((a, b) => a + b, 0) / quarters.length : null;
         if (price !== null && total !== null) day.cost = (day.cost ?? 0) + total * (price * priceScale + addon);
         if (price !== null && add !== null) day.addCost = (day.addCost ?? 0) + add * (price * priceScale + addon);
       }
@@ -1061,7 +1064,8 @@ class NibeHeatpumpCard extends HTMLElement {
       </div>
       <div class="plot days" data-chart="energy"><svg viewBox="0 0 300 110" role="img" aria-label="${esc(this._t('energy'))}">${axes}${bars}${line}</svg>
         <div class="cursor" hidden></div><div class="tip" hidden></div></div>
-      <div class="muted">${esc(this._t('legend'))}</div>${this._renderMonths()}</ha-card>`;
+      <div class="muted">${esc(this._t('legend'))}</div>${this._renderMonths()}
+      <div class="muted">${esc(this._t('fan_excluded'))}</div></ha-card>`;
   }
 
   _renderHealth() {

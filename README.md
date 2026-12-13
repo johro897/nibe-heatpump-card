@@ -75,6 +75,7 @@ cards:
 - A 7 day graph needs at least 7 days of recorder history.
 - COP vs. outdoor temperature also needs long-term statistics on the outdoor sensor.
 - Curves are averaged for readability; the hover shows the recorded value.
+- The additive heater power is the pump's fixed step, so it can be slightly higher than the total electric power.
 - The exhaust fan is not part of the pump's energy sensors, so it is not included in electricity or cost.
 - Monthly cost multiplies hourly statistics of energy and price (the hour's mean, or its last value if the sensor has no mean); expect a few percent of error.
 - The summary warns for: no data from the pump, alarm, filter over `filter_limit`, hot water under 40°, COP 15 % or more below normal (needs 5 comparable days), new firmware.
@@ -90,7 +91,8 @@ cards:
 
 ## Changelog
 
-### 0.2.2
+### 0.2.3
+- The additive heater power is only shown while the heater is active, and is labelled as a step. The pump's sensor keeps its last value after the heater has switched off.
 - Monthly cost is now shown with price sensors that only store the last value in long-term statistics (`state_class: total`, for example Nord Pool).
 - Daily cost uses the average of each hour's prices instead of one of them.
 - The energy card says that the exhaust fan is not included.

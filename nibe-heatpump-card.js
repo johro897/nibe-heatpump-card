@@ -3,7 +3,7 @@
  * Status, flow schematic, controls, graphs, energy cost and health for a
  * Nibe heat pump exposed through the Home Assistant myUplink integration.
  */
-const CARD_VERSION = '0.2.2';
+const CARD_VERSION = '0.2.3';
 
 const HOUR = 3600e3;
 const HISTORY_TTL = 5 * 60e3;
@@ -62,7 +62,7 @@ const TRANSLATIONS = {
   en: {
     heating: 'Heating the house', hotwater: 'Making hot water', idle: 'Idle', cooling: 'Cooling',
     connected: 'Connected', disconnected: 'Disconnected', no_alarm: 'No alarms', alarm: 'Alarm', defrost: 'Defrosting',
-    outdoor: 'Outdoors', hot_water: 'Hot water', about_min: 'about {n} min', power: 'Electric power', add_heat: 'additive {v}',
+    outdoor: 'Outdoors', hot_water: 'Hot water', about_min: 'about {n} min', power: 'Electric power', add_heat: 'additive step {v}',
     cost_today: 'Cost today', fan: 'Fan', flow: 'Flow', compressor: 'Compressor', air: 'air',
     recovered: '{v} recovered from exhaust air', radiators: 'Radiators and floor', supply_short: 'supply', return_short: 'return', pump: 'pump',
     controls: 'Controls', offset: 'Heating offset', lower: 'Lower', raise: 'Raise', extra_hw: 'Extra hot water',
@@ -87,7 +87,7 @@ const TRANSLATIONS = {
   sv: {
     heating: 'Värmer huset', hotwater: 'Gör varmvatten', idle: 'Vilar', cooling: 'Kyler',
     connected: 'Ansluten', disconnected: 'Frånkopplad', no_alarm: 'Inga larm', alarm: 'Larm', defrost: 'Avfrostar',
-    outdoor: 'Ute', hot_water: 'Varmvatten', about_min: 'ca {n} min', power: 'Eleffekt', add_heat: 'tillsats {v}',
+    outdoor: 'Ute', hot_water: 'Varmvatten', about_min: 'ca {n} min', power: 'Eleffekt', add_heat: 'tillsatssteg {v}',
     cost_today: 'Kostnad i dag', fan: 'Fläkt', flow: 'Flöde', compressor: 'Kompressor', air: 'luft',
     recovered: '{v} återvunnet ur frånluften', radiators: 'Element och golv', supply_short: 'fram', return_short: 'retur', pump: 'pump',
     controls: 'Styrning', offset: 'Värmeoffset', lower: 'Sänk', raise: 'Höj', extra_hw: 'Extra varmvatten',
@@ -736,7 +736,8 @@ class NibeHeatpumpCard extends HTMLElement {
     const minutes = this._num('hw_time');
     const today = days[days.length - 1];
     const currency = this._config.currency || 'kr';
-    const addPower = this._num('add_heat_power');
+    // The power sensor keeps its last step after the heater has switched off.
+    const addPower = this._state('add_heat')?.state === 'Active' ? this._num('add_heat_power') : null;
     return `<ha-card class="wide status"><div class="head">
         <span>${esc(activity ? this._t(activity) : status || '—')}${hz ? `, ${esc(this._fmt(hz))} Hz` : ''}</span>
         <span class="muted">${connected ? esc(this._t(connected === 'on' ? 'connected' : 'disconnected')) : ''} ${badge}</span>
